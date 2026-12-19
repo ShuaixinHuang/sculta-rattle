@@ -188,6 +188,35 @@ async def exercise(folder):
             for y in (96,288):
                 assert image.getpixel((x,y)) != (15,34,46)
         print("Repair, volume-guarded simplification and MCP PNG feedback passed")
+        measured = await invoke("render", filename=Path(fixed["path"]).name,
+                                expected_xyz=[1, 1, 1], view_size=128)
+        assert measured.structuredContent["dimensions_match"]
+        assert measured.structuredContent["solid_check_passed"]
+        assert measured.content[1].mimeType == "image/png"
+        assert measured.structuredContent == await inspect(Path(fixed["path"]).name, expected_xyz=[1,1,1])
+
+        import numpy as np
+        n = 500
+        y, x = np.mgrid[:n+1, :n+1]
+        coords = np.stack((x,y,np.sin(x/40)*10), axis=-1).reshape(-1,3)
+        starts = np.arange(len(coords)).reshape(n+1,n+1)[:-1,:-1].reshape(-1,1)
+        grid = np.vstack((starts+[0,1,n+1], starts+[1,n+2,n+1]))
+        data = np.zeros(len(grid), dtype=[("n","<f4",3),("v","<f4",(3,3)),("a","<u2")])
+        data["v"] = coords[grid]
+        big = folder / "grid.stl"
+        with big.open("wb") as stream:
+            stream.write(bytes(80)+struct.pack("<I",len(grid)))
+            data.tofile(stream)
+        assert big.stat().st_size == 25000084
+        preview = await invoke("render", filename=big.name, view_size=128, inspect=True)
+        report = preview.structuredContent
+        assert report["triangles"] == 500000 and report["boundary_edges"] == 2000
+        assert report["volume"] is None and not report["solid_check_passed"]
+        assert preview.content[1].mimeType == "image/png"
+        with big.open("ab") as stream:
+            stream.write(b"x")
+        assert (await client.call_tool("sculta_render", dict(filename=big.name))).isError
+        print("Combined measurements and 500k triangle STL preview passed")
 
 
 if __name__ == "__main__":

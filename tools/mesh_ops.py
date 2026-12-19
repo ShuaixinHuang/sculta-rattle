@@ -55,6 +55,37 @@ def simplify_mesh(points, triangles, target):
     return p, f
 
 
+def rasterize(screen, colors, mins, ranges, depth, pixels):
+    """Visit candidate pixels in face order with bounded scratch arrays."""
+    ends = np.cumsum(ranges[:, 0]*ranges[:, 1], dtype=np.int64)
+    zbuf = depth.ravel()
+    rgb = pixels.reshape(-1, 3)
+    for start in range(0, int(ends[-1]), 65536):
+        index = np.arange(start, min(start+65536, ends[-1]))
+        face = np.searchsorted(ends, index, side="right")
+        width, height = ranges[face].T
+        local = index - ends[face] + width*height
+        col = mins[face, 0] + local % width
+        row = mins[face, 1] + local // width
+        a, b, c = screen[face].transpose(1, 0, 2)
+        bx, by, bz = (b-a).T
+        cx, cy, cz = (c-a).T
+        det = bx*cy-by*cx
+        valid = np.abs(det) >= 1e-10
+        det[~valid] = 1
+        x, y = col-a[:, 0], row-a[:, 1]
+        u, v = (x*cy-y*cx)/det, (y*bx-x*by)/det
+        z = a[:, 2]+u*bz+v*cz
+        ids = row*depth.shape[1]+col
+        mask = valid & (u >= -1e-9) & (v >= -1e-9) & (u+v <= 1+1e-9) & (z > zbuf[ids])
+        ids, z, face = ids[mask], z[mask], face[mask]
+        np.maximum.at(zbuf, ids, z)
+        # Equal depths keep the first submitted triangle, including across batches.
+        winners = zbuf[ids] == z
+        dest, first = np.unique(ids[winners], return_index=True)
+        rgb[dest] = colors[face[winners][first]]
+
+
 def render_views(points, triangles, size):
     """Four orthographic views with a per-pixel depth buffer."""
     xyz = points[triangles]
@@ -87,24 +118,7 @@ def render_views(points, triangles, size):
         ranges = np.maximum(maxs-mins+1, 0)
         if (ranges[:, 0]*ranges[:, 1]).sum() > 80000000:
             raise ValueError("Excessive overlap. Reduce view_size or simplify first.")
-        for i, (a, b, c) in enumerate(screen):
-            x0, y0 = mins[i]
-            x1, y1 = maxs[i]+1
-            if x0 >= x1 or y0 >= y1:
-                continue
-            bx, by, bz = b-a
-            cx, cy, cz = c-a
-            det = bx*cy-by*cx
-            if abs(det) < 1e-10:
-                continue
-            x = np.arange(x0, x1)-a[0]
-            y = np.arange(y0, y1)[:, None]-a[1]
-            u, v = (x*cy-y*cx)/det, (y*bx-x*by)/det
-            z = a[2]+u*bz+v*cz
-            tile = depth[y0:y1, x0:x1]
-            mask = (u >= -1e-9) & (v >= -1e-9) & (u+v <= 1+1e-9) & (z > tile)
-            tile[mask] = z[mask]
-            pixels[y0:y1, x0:x1][mask] = colors[i]
+        rasterize(screen, colors, mins, ranges, depth, pixels)
         panel = Image.fromarray(pixels)
         draw = ImageDraw.Draw(panel)
         draw.text((9, 7), name, fill="#d2e6ef")
