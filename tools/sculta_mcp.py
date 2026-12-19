@@ -6,6 +6,7 @@ import base64
 from mcp.types import CallToolResult, TextContent, ImageContent
 from mesh_ops import arrays, render_views, repair_mesh, simplify_mesh
 import argparse
+from functools import lru_cache
 import math
 import struct
 import subprocess
@@ -156,13 +157,19 @@ Vector = tuple[Z, Z, Z]
 
 class Part(BaseModel, extra="forbid"):
     op: Literal["base", "union", "difference", "intersection"]
-    shape: Literal["box", "cylinder", "cone", "pipe", "sphere", "torus", "model"]
-    dimensions: Annotated[list[Radius], Field(max_length=3)] = Field(default_factory=list)
+    shape: Literal["box", "cylinder", "cone", "pipe", "sphere", "torus", "model",
+                   "hole", "counterbore", "countersink", "slot", "text", "outline", "stroke"]
+    dimensions: Annotated[list[Radius], Field(max_length=4)] = Field(default_factory=list)
     filename: str | None = None
     segments: Annotated[int, Field(ge=6, le=256)] = 64
     translate: Vector = (0, 0, 0)
     rotate_deg: Vector = (0, 0, 0)
     scale: tuple[Size, Size, Size] = (1, 1, 1)
+    text: Annotated[str, Field(max_length=64)] | None = None
+    contours: Annotated[list[Annotated[list[tuple[Z,Z]], Field(min_length=3,max_length=4096)]],
+                        Field(max_length=64)] = Field(default_factory=list)
+    path: Annotated[list[Vector], Field(max_length=128)] = Field(default_factory=list)
+    pitch: Vector | None = None
     copies: Annotated[int, Field(ge=1, le=64)] = 1
 
 
@@ -294,28 +301,144 @@ def sculta_inspect(filename: str, expected_xyz: tuple[float, float, float] | Non
         issues=issues)
 
 
-def operand(step):
-    if step.shape == "model":
+CUTTERS = {"hole": 2, "counterbore": 4, "countersink": 4, "slot": 3}
+
+
+def cutter(step, primitive):
+    d = step.dimensions
+    if step.op != "difference" or len(d) != CUTTERS[step.shape] or min(d) <= 1e-9:
+        raise ValueError("Machining requires difference and positive dimensions")
+    # Local origin lies on the entry surface. Cut in the -Z direction.
+    def cylinder(radius, depth):
+        return primitive("cylinder", (radius, depth), step.segments).translate((0,0,-depth/2))
+
+    if step.shape == "slot":
+        length, width, depth = d
+        if length <= width or step.segments % 4:
+            raise ValueError("Slot length must exceed width and segments must be divisible by four")
+        end = cylinder(width/2, depth)
+        dx = (length-width)/2
+        return md.Manifold.batch_hull([end.translate((x,0,0)) for x in (-dx,dx)])
+    radius, depth = d[:2]
+    shaft = cylinder(radius, depth)
+    if step.shape == "hole":
+        return shaft
+    outer, recess = d[2:]
+    if outer <= radius or recess >= depth:
+        raise ValueError("Recess must be wider and shallower than the hole")
+    if step.shape == "counterbore":
+        return shaft + cylinder(outer, recess)
+    cone = primitive("cone", (radius,outer,recess), step.segments)
+    return shaft + cone.translate((0,0,-recess/2))
+
+
+def lettering(text, height):
+    from matplotlib import font_manager as fm
+    from matplotlib.path import Path as Outline
+    from matplotlib.textpath import TextToPath
+
+    if not text or not text.strip() or not text.isprintable():
+        raise ValueError("Supply a printable single line")
+    for family in ("DejaVu Sans", "Noto Sans CJK SC", "Noto Sans CJK JP",
+                   "Microsoft YaHei", "PingFang SC", "SimHei"):
+        try:
+            path = fm.findfont(fm.FontProperties(family=[family]), fallback_to_default=False)
+        except ValueError:
+            continue
+        font = fm.get_font(path)
+        if all(font.get_char_index(ord(c)) for c in text):
+            break
+    else:
+        raise ValueError("Missing glyphs. Install Noto Sans CJK and refresh the font cache")
+    vertices, codes = TextToPath().get_text_path(fm.FontProperties(fname=path), text, ismath=False)
+    contours = Outline(np.asarray(vertices)*4, codes).to_polygons()
+    if not contours:
+        raise ValueError("No glyph outlines")
+    points = np.vstack(contours)
+    center = (points.min(axis=0)+points.max(axis=0))/2
+    factor = height / np.ptp(points[:,1])
+    return md.CrossSection.non_zero([(ring-center)*factor for ring in contours])
+
+
+def carving(step):
+    if step.op not in ("difference","union"):
+        raise ValueError("Choose difference for engraving or union for embossing")
+    d = step.dimensions
+    if step.shape == "text" and len(d)==2 and not step.contours and min(d)>1e-9:
+        section = lettering(step.text,d[0])
+    elif step.shape == "outline" and len(d)==1 and step.contours and not step.text and d[0]>1e-9:
+        if sum(map(len,step.contours)) > 4096:
+            raise ValueError("Limit outlines to 4096 points")
+        section = md.CrossSection.even_odd([np.asarray(r) for r in step.contours])
+    else:
+        raise ValueError("Use text [height,depth] or outline [depth] with closed XY contours")
+    if section.is_empty() or section.num_vert()>50000:
+        raise ValueError("Empty or overly detailed engraving")
+    depth = d[-1]
+    return section.extrude(depth).translate((0,0,-depth if step.op=="difference" else 0))
+
+
+def stroke(step, primitive):
+    if step.op not in ("difference","union") or len(step.dimensions)!=1 or len(step.path)<2:
+        raise ValueError("Stroke requires [radius], a 3D path and difference or union")
+    radius = step.dimensions[0]
+    if radius <= 1e-9 or step.segments % 4:
+        raise ValueError("Use positive radius and segments divisible by four")
+    if len(step.path)*step.segments**2*step.copies > 500000:
+        raise ValueError("Reduce stroke segments, copies or path length")
+    ball = primitive("sphere",(radius,),step.segments)
+    balls = [ball.translate(p) for p in step.path]
+    spans = []
+    for i in range(1,len(balls)):
+        if step.path[i] == step.path[i-1]:
+            raise ValueError("Repeated consecutive stroke points")
+        spans.append(md.Manifold.batch_hull(balls[i-1:i+1]))
+    return md.Manifold.batch_boolean(spans,md.OpType.Add)
+
+
+def operand(step, primitive):
+    if step.path and step.shape != "stroke":
+        raise ValueError("Only strokes take a path")
+    if step.shape != "model" and step.filename is not None:
+        raise ValueError("Only models take filenames")
+    if step.shape not in ("text","outline") and (step.text is not None or step.contours):
+        raise ValueError("Unexpected engraving data")
+    if step.shape == "stroke":
+        solid = stroke(step,primitive)
+    elif step.shape in CUTTERS:
+        solid = cutter(step,primitive)
+    elif step.shape in ("text","outline"):
+        solid = carving(step)
+    elif step.shape == "model":
         if step.dimensions:
             raise ValueError("Use scale to resize imported models")
-        vertices, faces = read_model(step.filename)
+        solid = from_mesh(*read_model(step.filename))
     else:
-        counts = {"box":3, "cylinder":2, "cone":3, "pipe":3, "sphere":1, "torus":2}
-        if step.filename is not None or len(step.dimensions) != counts[step.shape]:
-            raise ValueError("Incorrect dimensions or unexpected filename")
-        args = list(step.dimensions)
-        if step.shape != "box":
-            args.append(step.segments)
-        if step.shape in ("torus","sphere"):
-            args.append(max(4,step.segments//2))
-        vertices, faces, _ = geometry(step.shape,*args)
+        solid = primitive(step.shape,tuple(step.dimensions),step.segments)
+    return solid.scale(step.scale).rotate(step.rotate_deg).translate(step.translate)
+
+
+def make_primitive(shape, dimensions, segments):
+    counts = {"box":3, "cylinder":2, "cone":3, "pipe":3, "sphere":1, "torus":2}
+    if len(dimensions) != counts[shape]:
+        raise ValueError("Incorrect dimensions")
+    args = list(dimensions)
+    if shape != "box":
+        args.append(segments)
+    if shape in ("torus","sphere"):
+        args.append(max(4,segments//2))
+    vertices, faces, _ = geometry(shape,*args)
+    return from_mesh(vertices,faces)
+
+
+def from_mesh(vertices, faces):
     triangles = [(f[0],f[i],f[i+1]) for f in faces for i in range(1,len(f)-1)]
     points = np.asarray(vertices,dtype=np.float64)
     if not triangles or len(triangles)>500000 or not np.isfinite(points).all():
         raise ValueError("Expected finite geometry up to 500000 triangles")
     solid = md.Manifold(md.Mesh64(points,np.asarray(triangles,dtype=np.uint64)))
     check_solid(solid)
-    return solid.scale(step.scale).rotate(step.rotate_deg).translate(step.translate)
+    return solid
 
 
 def check_solid(solid):
@@ -333,19 +456,38 @@ def sculta_compose(steps: Annotated[list[Part], Field(min_length=1,max_length=64
     sphere [r], torus [major,minor]. Primitives centered at origin. For model,
     use filename (OBJ/binary STL basename in output directory), no dimensions.
     Scale, rotate XYZ degrees, translate, then distribute copies around world Z.
+    Use pitch [dx,dy,dz] for linear copies instead. Place local origin on the surface.
+    Difference cuts down -Z: hole [r,depth], counterbore or countersink [r,depth,
+    outer_r,recess_depth], slot [overall_length,width,depth] along X.
+    For engraving use shape text [height,depth] plus text (centered), or outline
+    [depth] plus contours (XY rings, even-odd). Union raises these along +Z.
+    Stroke [radius] sweeps a ball along a 3D center path of XYZ triples for grooves or beads.
     Saves a new file. Use cutters longer than stock for through holes.
     """
     if steps[0].op != "base" or steps[0].copies != 1 or sum(s.copies for s in steps)>128:
         raise ValueError("Start with a single base and use at most 128 instances")
-    result = operand(steps[0])
+    if any(s.pitch is not None and (s.copies < 2 or not any(s.pitch)) for s in steps):
+        raise ValueError("Linear arrays need multiple copies and nonzero pitch")
+    primitive = lru_cache(maxsize=8)(make_primitive)
+    result = operand(steps[0],primitive)
+    check_solid(result)
     for step in steps[1:]:
         if step.op == "base":
             raise ValueError("Only the first step can be base")
-        part = operand(step)
+        part = operand(step,primitive)
         if part.num_tri()*step.copies > 1000000:
             raise ValueError("Reduce segments or copies")
-        tools = [part.rotate((0,0,360*i/step.copies)) for i in range(step.copies)]
-        tool = md.Manifold.batch_boolean(tools,md.OpType.Add)
+        tool = part
+        if step.copies > 1:
+            tools = [part.translate(tuple(i*x for x in step.pitch)) if step.pitch
+                     else part.rotate((0,0,360*i/step.copies)) for i in range(step.copies)]
+            tool = md.Manifold.batch_boolean(tools,md.OpType.Add)
+        feature = step.shape in CUTTERS or step.shape in ("text","outline","stroke")
+        if feature:
+            check_solid(tool)
+            before = result.volume()
+            if step.op == "union":
+                separate_area = result.surface_area() + tool.surface_area()
         if step.op == "union":
             result = result + tool
         elif step.op == "difference":
@@ -353,7 +495,10 @@ def sculta_compose(steps: Annotated[list[Part], Field(min_length=1,max_length=64
         else:
             result = result ^ tool
         check_solid(result)
-    check_solid(result)
+        if feature and step.op == "union" and result.surface_area() >= separate_area*(1-1e-12):
+            raise ValueError("Relief must touch the workpiece over a surface")
+        if feature and result.volume() == before:
+            raise ValueError("Feature had no effect. Check the surface position and direction")
     mesh = result.to_mesh64()
     vertices = mesh.vert_properties[:,:3].tolist()
     faces = mesh.tri_verts.tolist()
