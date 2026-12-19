@@ -42,6 +42,20 @@ The corresponding call is `sculta_pipe` with `{"outer_radius":12,"inner_radius":
 Other tools: `sculta_box`, `sculta_frustum`, `sculta_cylinder`, `sculta_cone`, `sculta_sphere`, `sculta_torus`, `sculta_revolve`.
 All eight save unique local files (OBJ by default, binary STL on request) and return the path, byte size, XYZ extents and mesh counts. Output defaults to `build/models`. Units are chosen by the caller. Open the saved path in Studio for preview. The server can also edit local solids using the following tool.
 
+#### 截面测量与矢量导出 · Cross sections
+
+> 用 sculta_section 在管件 Z=0 处切片，测量扣除内孔后的净面积和内外轮廓总长，导出 DXF。
+
+```json
+{"filename":"pipe-example.stl","axis":"z","offset":0,"format":"dxf"}
+```
+
+Choose a closed OBJ or binary STL in the output folder. The plane uses an **absolute coordinate** strictly inside the object's range. X, Y and Z cuts return YZ, ZX and XY coordinates respectively. For a centered 40 × 24 × 12 box, Z=0 yields a 40 × 24 rectangle, area 960 and perimeter 128.
+
+- SVG (default) uses even-odd fill to display cavities. DXF writes closed R12 polylines in model coordinates. Set the matching units when importing into CAD.
+- `area` excludes holes. `perimeter` adds every boundary. `dimensions_uv` spans all contours. Curved surfaces follow the mesh facets. No kerf compensation is applied.
+- The tool saves a new file without changing the solid. Pick another offset if the plane falls in a gap or coincides with a face.
+
 #### 修复、减面与四视图 · Repair, simplification and previews
 
 > 检查输出目录中的 part.obj。修正重复面和法线，保留设计开口。对闭合模型尝试减到 1500 个三角面，体积变化控制在 2% 内。对结果重新检查尺寸，返回正视、右视、俯视和轴测图。
