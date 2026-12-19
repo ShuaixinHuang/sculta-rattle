@@ -1,0 +1,72 @@
+#![dialect(Rust)]
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Box geometry adapted from Forma's make_box. See NOTICE.md.
+
+struct Point {
+    x: f64,
+    y: f64,
+    z: f64,
+}
+
+fn corners(width: f64, depth: f64, z: f64) -> [Point; 4] {
+    let x = width * 0.5;
+    let y = depth * 0.5;
+    [
+        Point { x: -x, y: -y, z },
+        Point { x, y: -y, z },
+        Point { x, y, z },
+        Point { x: -x, y, z },
+    ]
+}
+
+fn solid(bottom_x: f64, bottom_y: f64, top_x: f64, top_y: f64, height: f64) {
+    let bottom = corners(bottom_x, bottom_y, -height * 0.5);
+    let top = corners(top_x, top_y, height * 0.5);
+    for ring in [bottom, top] {
+        for point in ring {
+            println!("v {} {} {}", point.x, point.y, point.z);
+        }
+    }
+    for (name, a, b, c, d) in [
+        ("top", 5, 6, 7, 8),
+        ("bottom", 1, 4, 3, 2),
+        ("front", 1, 2, 6, 5),
+        ("back", 3, 4, 8, 7),
+        ("left", 4, 1, 5, 8),
+        ("right", 2, 3, 7, 6),
+    ] {
+        println!("g {}", name);
+        println!("f {} {} {} {}", a, b, c, d);
+    }
+}
+
+fn usage() -> ! {
+    eprintln!("Usage: sculta-rattle box WIDTH DEPTH HEIGHT");
+    eprintln!("       sculta-rattle frustum BASE_X BASE_Y TOP_X TOP_Y HEIGHT");
+    eprintln!("Dimensions must be finite numbers greater than 1e-9.");
+    std::process::exit(2)
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    if args.len() == 2 && args[1] == "--version" {
+        println!("sculta-rattle 0.1.0");
+        return;
+    }
+    let is_box = args.len() == 5 && args[1] == "box";
+    if !is_box && !(args.len() == 7 && args[1] == "frustum") {
+        usage();
+    }
+    let mut dims = [0.0; 5];
+    for i in 2..args.len() {
+        match args[i].parse::<f64>() {
+            Ok(value) if value.is_finite() && value > 1e-9 => dims[i - 2] = value,
+            _ => usage(),
+        }
+    }
+    if is_box {
+        solid(dims[0], dims[1], dims[0], dims[1], dims[2]);
+    } else {
+        solid(dims[0], dims[1], dims[2], dims[3], dims[4]);
+    }
+}
