@@ -105,6 +105,10 @@ The renderer uses a software depth buffer and screen-space shading.
 
 ## Box benchmarks
 
+[Raw data · 296 measurements](benchmarks/box/raw.csv) · [Summary](benchmarks/box/summary.csv) · [Test environment](benchmarks/box/environment.txt)
+
+In the CSV files, `forma` is the original Rust baseline, `port` is the adapted Sculta kernel, and `cli` is the rustc compatibility build. Filter `test` by `file`, `memory` or `geometry` to reproduce the table below using the median of `ms` for each variant.
+
 Sculta writes eight corners and six faces directly into fixed-size arrays in the benchmark. Forma builds a general-purpose `PolyMesh` with labels and lineage before conversion to those arrays. For simple boxes, Sculta skips work that matters when editing richer meshes.
 
 | Work per round | Forma | Sculta port | Median time saved |
