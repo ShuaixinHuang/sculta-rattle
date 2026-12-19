@@ -1,0 +1,222 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sculta · 大模型预览</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#07151e;color:#d9e9ef;font:15px system-ui;display:flex;flex-direction:column;height:100dvh}
+header,footer{display:flex;align-items:center;flex-wrap:wrap;gap:12px;padding:16px 4vw;background:#102430}
+b{letter-spacing:2px;margin-right:auto}button,label{font:inherit;cursor:pointer;background:#203b49;color:inherit;border:0;border-radius:8px;padding:9px 15px}
+label{background:#65e4c6;color:#082a30;font-weight:bold}
+canvas{width:100%;flex:1;min-height:0;touch-action:none;background:radial-gradient(ellipse,#193746,transparent);cursor:grab}
+#info{overflow-wrap:anywhere;flex:auto}small{color:#9eb8c6}progress{width:100%;accent-color:#65e4c6}
+</style>
+<header><b>◇ SCULTA</b><label>导入模型<input id="pick" type="file" accept=".obj,.stl" hidden></label>
+<button id="cancel" hidden>取消</button><button id="fit">复位</button><button id="minus">−</button><button id="plus">＋</button></header>
+<canvas id="view"></canvas>
+<footer><progress id="progress" hidden></progress><span id="info" role="status">选择或拖入 OBJ / 二进制 STL · 文件仅在本机处理</span><small>拖动旋转 · 滚轮缩放</small></footer>
+<script>
+'use strict';
+function readMesh(){
+  const fail=message=>{throw Error(message)};
+  onmessage=async ({data:file})=>{
+    try {
+      const stl=/\.stl$/i.test(file.name);
+      if(!stl&&!/\.obj$/i.test(file.name)) fail('请选择 OBJ 或二进制 STL');
+      const pages=[], lo=[Infinity,Infinity,Infinity], hi=lo.map(x=>-x);
+      let vertices=0, triangles=0, used=0, offset=0;
+      let out=new Float32Array(9*32768);
+      function vertex(x,y,z){
+        if(!Number.isFinite(Math.fround(x))||!Number.isFinite(Math.fround(y))||!Number.isFinite(Math.fround(z)))
+          fail('顶点坐标无效');
+        if(!stl && vertices%65536===0) pages.push(new Float32Array(65536*3));
+        const p=stl?out:pages[pages.length-1];
+        let i=stl?used:3*(vertices%65536);
+        p[i]=x;p[i+1]=y;p[i+2]=z;
+        for(let k=0;k<3;k++){
+          lo[k]=Math.min(lo[k],p[i+k]);hi[k]=Math.max(hi[k],p[i+k]);
+        }
+        vertices++;
+        if(stl) used+=3;
+      }
+      // Wait until the GPU upload has been submitted before sending more.
+      async function flush(){
+        if(!used)return;
+        const ack=new Promise(resolve=>onmessage=resolve);
+        postMessage({chunk:out.subarray(0,used),offset},[out.buffer]);
+        await ack;
+        used=0;out=new Float32Array(9*32768);
+      }
+      if(stl){
+        if(file.size<84)fail('STL 文件不完整');
+        const count=new DataView(await file.slice(0,84).arrayBuffer()).getUint32(80,true);
+        if(84+count*50!==file.size)fail('仅支持完整的二进制 STL');
+        for(offset=84;offset<file.size;offset+=50*32768){
+          const view=new DataView(await file.slice(offset,offset+50*32768).arrayBuffer());
+          for(let i=0;i<view.byteLength;i+=50){
+            for(let j=i+12;j<i+48;j+=12)
+              vertex(view.getFloat32(j,true),view.getFloat32(j+4,true),view.getFloat32(j+8,true));
+            triangles++;
+          }
+          await flush();
+        }
+      }else{
+        const index=token=>{
+          const raw=Number(token.split('/',1)[0]);
+          const i=raw<0?vertices+raw:raw-1;
+          if(!Number.isInteger(i)||i<0||i>=vertices)fail('OBJ 面索引超出范围');
+          return i;
+        };
+        function copy(i){
+          const p=pages[Math.floor(i/65536)], j=(i%65536)*3;
+          out[used++]=p[j];out[used++]=p[j+1];out[used++]=p[j+2];
+        }
+        let tail='';
+        const decoder=new TextDecoder();
+        for(offset=0;offset<file.size;offset+=1048576){
+          const end=offset+1048576;
+          const block=await file.slice(offset,end).arrayBuffer();
+          const lines=(tail+decoder.decode(block,{stream:end<file.size})).split('\n');
+          tail=end<file.size?lines.pop():'';
+          if(tail.length>1048576)fail('OBJ 单行过长');
+          for(const raw of lines){
+            const line=raw.split('#',1)[0].trim();
+            if(!/^[vf]\s/.test(line))continue;
+            const a=line.split(/\s+/);
+            if(a[0]==='v')vertex(+a[1],+a[2],+a[3]);
+            else{
+              if(a.length<4)fail('OBJ 面缺少顶点');
+              const first=index(a[1]);
+              let prev=index(a[2]);
+              for(let k=3;k<a.length;k++){
+                const next=index(a[k]);
+                copy(first);copy(prev);copy(next);triangles++;prev=next;
+                if(used===out.length)await flush();
+              }
+            }
+          }
+          postMessage({offset:Math.min(end,file.size)});
+        }
+        await flush();
+      }
+      if(!triangles)fail('文件中没有可绘制的面');
+      postMessage({done:true,lo,hi,vertices,triangles});
+    }catch(e){postMessage({error:e.message})}
+  };
+}
+const $=id=>document.getElementById(id);
+const canvas=$('view'), gl=canvas.getContext('webgl2',{alpha:true,antialias:false});
+const say=s=>$('info').textContent=s;
+let worker, parts=[], scene, yaw, pitch, zoom, program, pending=false;
+function init(){
+  if(!gl)throw Error('需要启用 WebGL 2 的浏览器');
+  program=gl.createProgram();
+  function shader(type,source){
+    const s=gl.createShader(type);
+    gl.shaderSource(s,source);gl.compileShader(s);
+    if(!gl.getShaderParameter(s,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(s));
+    gl.attachShader(program,s);
+  }
+  shader(gl.VERTEX_SHADER,`#version 300 es
+    layout(location=0) in vec3 pos;
+    uniform vec3 center; uniform vec3 scale; uniform vec4 rotation;
+    out vec3 p;
+    void main(){
+      vec3 v=(pos-center)*scale.z;
+      float t=dot(v.xy,rotation.yx);
+      p=vec3(v.x*rotation.x-v.y*rotation.y,v.z*rotation.z+t*rotation.w,t*rotation.z-v.z*rotation.w);
+      gl_Position=vec4(p.xy*scale.xy,p.z,1.);
+    }`);
+  shader(gl.FRAGMENT_SHADER,`#version 300 es
+    precision highp float;
+    in vec3 p; out vec4 color;
+    void main(){
+      vec3 n=normalize(cross(dFdx(p),dFdy(p)));
+      float light=.27+.73*abs(dot(n,normalize(vec3(-.4,.65,1.))));
+      color=vec4(vec3(.36,.92,.83)*light,1.);
+    }`);
+  gl.linkProgram(program);
+  if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(program));
+  gl.useProgram(program);gl.enable(gl.DEPTH_TEST);gl.enableVertexAttribArray(0);
+}
+function draw(){
+  if(pending||!program)return;
+  pending=true;
+  requestAnimationFrame(()=>{
+    pending=false;
+    const ratio=Math.min(2,devicePixelRatio),w=Math.max(1,Math.round(canvas.clientWidth*ratio)),h=Math.max(1,Math.round(canvas.clientHeight*ratio));
+    if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h}
+    gl.viewport(0,0,w,h);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+    if(!scene)return;
+    const u=name=>gl.getUniformLocation(program,name);
+    gl.uniform3fv(u('center'),scene.center);
+    gl.uniform3f(u('scale'),zoom*Math.min(1,h/w),zoom*Math.min(1,w/h),scene.factor);
+    gl.uniform4f(u('rotation'),Math.cos(yaw),Math.sin(yaw),Math.cos(pitch),Math.sin(pitch));
+    for(const [buf,count] of parts){
+      gl.bindBuffer(gl.ARRAY_BUFFER,buf);
+      gl.vertexAttribPointer(0,3,gl.FLOAT,false,0,0);
+      gl.drawArrays(gl.TRIANGLES,0,count);
+    }
+  });
+}
+function stop(){
+  if(worker)worker.terminate();
+  worker=null;$('progress').hidden=$('cancel').hidden=true;
+}
+function clearMesh(){
+  stop();scene=null;
+  for(const [buf] of parts)gl.deleteBuffer(buf);
+  parts=[];draw();
+}
+function fail(message){clearMesh();say(message)}
+function fit(){yaw=-.55;pitch=.42;zoom=1;draw()}
+function openMesh(file){
+  if(!file)return;
+  clearMesh();
+  try{
+    if(!program)init();
+    const url=URL.createObjectURL(new Blob(['('+readMesh.toString()+')()'],{type:'text/javascript'}));
+    try{worker=new Worker(url)}finally{URL.revokeObjectURL(url)}
+    const active=worker;
+    say(file.name+' · 读取中…');
+    $('progress').hidden=$('cancel').hidden=false;
+    $('progress').value=0;
+    active.onerror=e=>{if(worker===active)fail(e.message||'读取失败')};
+    active.onmessage=({data:m})=>{
+      if(worker!==active)return;
+      if(m.error)return fail(m.error);
+      if(m.offset!==undefined)$('progress').value=m.offset/file.size;
+      if(m.chunk){
+        const buf=gl.createBuffer();
+        gl.bindBuffer(gl.ARRAY_BUFFER,buf);
+        gl.bufferData(gl.ARRAY_BUFFER,m.chunk,gl.STATIC_DRAW);
+        if(!buf||gl.getError()!==gl.NO_ERROR){gl.deleteBuffer(buf);return fail('显存不足或设备不可用')}
+        parts.push([buf,m.chunk.length/3]);active.postMessage(1);
+      }
+      if(m.done){
+        stop();
+        const span=m.hi.map((x,i)=>x-m.lo[i]);
+        scene={center:m.lo.map((x,i)=>x+span[i]/2),factor:1.83/(Math.hypot(...span)||1)};
+        fit();say(file.name+' · '+m.triangles.toLocaleString('en-US')+' 三角面 · '+span.map(n=>+n.toPrecision(5)).join(' × '));
+      }
+    };
+    active.postMessage(file);
+  }catch(e){fail(e.message)}
+}
+$('pick').onchange=e=>{openMesh(e.target.files[0]);e.target.value=''};
+document.ondragover=e=>e.preventDefault();
+document.ondrop=e=>{e.preventDefault();openMesh(e.dataTransfer.files[0])};
+$('cancel').onclick=()=>fail('已取消');
+$('fit').onclick=fit;
+function scale(f){zoom=Math.max(.1,Math.min(100,zoom*f));draw()}
+$('plus').onclick=()=>scale(1.3);$('minus').onclick=()=>scale(1/1.3);
+canvas.onwheel=e=>{e.preventDefault();scale(e.deltaY>0?.88:1.14)};
+let last;
+canvas.onpointerdown=e=>{canvas.setPointerCapture(e.pointerId);last=[e.clientX,e.clientY]};
+canvas.onpointermove=e=>{
+  if(!canvas.hasPointerCapture(e.pointerId))return;
+  yaw+=(e.clientX-last[0])*.009;pitch+=(e.clientY-last[1])*.009;
+  last=[e.clientX,e.clientY];draw();
+};
+canvas.onwebglcontextlost=e=>{e.preventDefault();program=null;fail('图形设备已重置，请重新打开模型')};
+new ResizeObserver(draw).observe(canvas);
+</script></html>
