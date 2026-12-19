@@ -55,8 +55,8 @@ with TemporaryDirectory() as tmp, sync_playwright() as pw:
         assert len(stl) == 84 + count*50
     page.set_viewport_size({'width':375,'height':800})
     assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
-    if len(sys.argv) == 1:
-        # Test the newly built viewer, independently of the previous release ZIP.
+    if (Path(tmp)/'large.html').exists():
+        # Check source builds and the published viewer.
         page.goto((Path(tmp)/'large.html').as_uri())
         page.set_default_timeout(30000)
         def upload(name, payload, expected):
@@ -71,11 +71,34 @@ with TemporaryDirectory() as tmp, sync_playwright() as pw:
                 resolve(pixel[3] > 0);
             }));
         }""")
+        page.select_option('#preset', 'top')
+        page.click('#plus')
+        page.evaluate("""() => {
+            const c=document.querySelector('canvas');
+            const ev=(pointerId,clientX)=>({pointerId,clientX,clientY:70});
+            fingers.set(1,[20,70]);fingers.set(2,[80,70]);
+            c.onpointermove(ev(2,110));
+            c.onpointerup(ev(1,20));c.onpointerup(ev(2,110));
+        }""")
+        assert page.evaluate('zoom>1.8 && panX>0 && fingers.size===0')
+        page.click('#fit')
+        assert page.evaluate('zoom===1 && panX===0')
+        with page.expect_download() as png:
+            page.click('#png')
+        assert png.value.path().read_bytes().startswith(b'\\x89PNG')
+        with page.expect_download() as download:
+            page.click('#export')
+        mesh = download.value.path().read_bytes()
+        assert len(mesh)==184 and struct.unpack_from('<I',mesh,80)==(2,)
+        assert struct.unpack_from('<12f',mesh,84)==(0,0,1,0,0,0,2,0,0,2,2,0)
         upload('bad.obj', b'v 0 0 0\nf 1 2 3', '索引')
         upload('bad.stl', bytes(80), '不完整')
         tri = struct.pack('<12fH', 0,0,1, 0,0,0, 1,0,0, 0,1,0, 0)
         upload('mesh.stl', bytes(80)+struct.pack('<I', 33000)+tri*33000, '33,000 三角面')
         assert page.evaluate('parts.length') == 2
+        with page.expect_download() as blocks:
+            page.click('#export')
+        assert blocks.value.path().read_bytes()==bytes(80)+struct.pack('<I',33000)+tri*33000
         upload('mesh.obj', b'v 0 0 0\nv 1 0 0\nv 0 1 0\n'+b'f 1 2 3\n'*140000, '140,000 三角面')
         assert page.evaluate('parts.length') == 5
         page.click('#fit')
