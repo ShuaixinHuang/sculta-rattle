@@ -13,7 +13,7 @@ with TemporaryDirectory() as tmp, sync_playwright() as pw:
     browser = pw.chromium.launch()
     page = browser.new_page(offline=True)
     errors = []
-    page.on('pageerror', lambda exc: errors.append(str(exc)))
+    page.on('pageerror', lambda exc: (print(exc, flush=True), errors.append(str(exc))))
     page.goto((Path(tmp)/'index.html').as_uri())
     page.set_default_timeout(5000)
     field = page.locator('input').first
@@ -34,6 +34,9 @@ with TemporaryDirectory() as tmp, sync_playwright() as pw:
     models = page.locator('option').evaluate_all('opts=>opts.map(o=>o.value)')
     assert len(models) == 11
     for name in models:
+        print("Testing", name, flush=True)
+        # Space out downloads to avoid Chromium throttling rapid batches.
+        page.wait_for_timeout(350)
         page.select_option('#model', name)
         with page.expect_download() as event:
             page.click('#save')
