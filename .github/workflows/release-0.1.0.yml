@@ -1,0 +1,33 @@
+name: Publish 0.1.0 source preview
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/release-0.1.0.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  release:
+    if: github.repository == 'ShuaixinHuang/sculta-rattle' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      SOURCE: 8685605631842b004c6a268aa5e0c3c801895d43
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SOURCE }}
+          persist-credentials: false
+      - run: make test
+      - name: Package sources
+        run: |
+          git archive --format=zip --prefix=sculta-rattle-0.1.0/ -o sculta-rattle-0.1.0.zip HEAD
+          sha256sum sculta-rattle-0.1.0.zip > SHA256SUMS
+      - name: Publish source preview
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create v0.1.0 sculta-rattle-0.1.0.zip SHA256SUMS \
+            --repo "$GITHUB_REPOSITORY" --target "$SOURCE" --prerelease \
+            --title "Sculta Rattle 0.1.0 — Geometry preview" \
+            --notes "Generate boxes and rectangular frusta as Wavefront OBJ meshes. Includes sample models and geometry tests. Tested with the Rust compatibility build. Native Rattle compilation and formal proofs remain open."
