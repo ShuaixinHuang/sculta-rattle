@@ -3,6 +3,7 @@
 import manifold3d as md
 import numpy as np
 import base64
+import json
 from mcp.types import CallToolResult, TextContent, ImageContent
 from mesh_ops import arrays, render_views, repair_mesh, simplify_mesh
 import argparse
@@ -201,25 +202,26 @@ class PartResult(ModelResult):
     volume: float
 
 
-def read_model(name, limit=500000):
+def read_model(name, limit=500000, *, analysis=False):
     """Return contiguous XYZ and triangle arrays, enforcing the caller's budget early."""
     if not name or Path(name).name != name or Path(name).suffix.lower() not in (".obj", ".stl"):
         raise ValueError("Use an OBJ or binary STL basename in the output directory")
     path = OUTPUT / name
-    if path.is_symlink() or not path.is_file() or path.stat().st_size > 16*1024**2:
-        raise ValueError("Expected a regular model file up to 16 MiB")
+    max_bytes = 84+50*limit if analysis and path.suffix.lower()==".stl" else 16*1024**2
+    if path.is_symlink() or not path.is_file() or path.stat().st_size > max_bytes:
+        raise ValueError(f"Expected a regular model file up to {max_bytes} bytes")
     with path.open("rb") as stream:
         if path.suffix.lower() == ".stl":
-            return read_stl(stream, limit)
+            return read_stl(stream, limit, max_bytes)
         return read_obj(stream, limit)
 
 
-def read_stl(stream, limit):
+def read_stl(stream, limit, max_bytes):
     header = stream.read(84)
     if len(header) != 84:
         raise ValueError("Invalid binary STL header")
     count = struct.unpack_from("<I",header,80)[0]
-    if not 1 <= count <= limit or 84 + 50*count > 16*1024**2:
+    if not 1 <= count <= limit or 84 + 50*count > max_bytes:
         raise ValueError(f"Expected 1 to {limit} triangles within the file limit")
     records = np.dtype([("normal","<3f4"),("corners","<9f4"),("attribute","<u2")])
     data = np.fromfile(stream, dtype=records, count=count)
@@ -292,6 +294,11 @@ class Inspection(BaseModel):
     issues: list[str]
 
 
+def analysis_mesh(filename):
+    """Read up to 500k triangles. Preserve OBJ indices and weld exact STL positions."""
+    return read_model(filename, analysis=True)
+
+
 def edge_counts(triangles, vertex_count):
     # Pack direction into bit zero so a single in-place sort groups edges.
     # All callers use signed int64 indices within the mesh vertex budget.
@@ -318,9 +325,12 @@ def sculta_inspect(filename: str, expected_xyz: tuple[float, float, float] | Non
     Measure the mesh and check edge incidence, orientation and optional XYZ extents.
     Tolerance is absolute in model units. Null volume means the solid check failed.
     """
+    return inspect_mesh(filename, *analysis_mesh(filename), expected_xyz, tolerance)
+
+
+def inspect_mesh(filename, points, tri, expected_xyz, tolerance):
     if expected_xyz is not None and not all(math.isfinite(x) and x >= 0 for x in expected_xyz):
         raise ValueError("Expected dimensions must be finite and nonnegative")
-    points, tri = read_model(filename)
     used = np.unique(tri)
     lo, hi = points[used].min(axis=0), points[used].max(axis=0)
     size = hi - lo
@@ -757,7 +767,7 @@ def save_processed(name, fmt, p, f, original_count, patches=0, source=None, limi
                 + "".join(f"f {a+1} {b+1} {c+1}\n" for a,b,c in faces)).encode()
     else:
         data = binary_stl(v, faces, len(faces), checked=True)
-    if len(data) > 16*1024**2:
+    if fmt == "obj" and len(data) > 16*1024**2:
         raise ValueError("Output exceeds the inspection limit. Choose STL or reduce triangle count.")
     result = save(name, fmt, v, faces, data)
     return ProcessResult(**result.model_dump(), original_triangles=original_count,
@@ -782,23 +792,29 @@ def sculta_simplify(filename: str, target_triangles: Annotated[int, Field(ge=4, 
     """Reduce a closed mesh with quadric error metrics. Target is approximate.
     Reject changed shell genera or excessive absolute relative volume change (default 2%).
     Use a basename in the output directory. Saves a new file."""
-    p, f = read_model(filename)
+    p, f = analysis_mesh(filename)
     source = validate_mesh(p, f)
     points, faces = simplify_mesh(p, f, target_triangles)
     return save_processed("lod", format, points, faces, len(f), source=source, limit=max_volume_change)
 
 
 @server.tool()
-def sculta_render(filename: str, view_size: Annotated[int, Field(ge=128, le=768)] = 384) -> CallToolResult:
+def sculta_render(filename: str, view_size: Annotated[int, Field(ge=128, le=768)] = 384,
+                  inspect: bool = False, expected_xyz: tuple[float, float, float] | None = None,
+                  tolerance: Annotated[float, Field(ge=0, allow_inf_nan=False)] = 1e-6) -> CallToolResult:
     """Render a local mesh basename in front, right, top and isometric views.
-    Return the PNG directly for visual inspection and save a local copy. Up to 50000 triangles."""
-    p, f = read_model(filename, limit=50000)
+    Return the PNG directly for visual inspection and save a local copy. Up to 500000 triangles.
+    Set inspect=true or supply expected_xyz to include measurements and topology checks."""
+    p, f = analysis_mesh(filename)
+    report = None
+    if inspect or expected_xyz is not None:
+        report = inspect_mesh(filename, p, f, expected_xyz, tolerance).model_dump()
     data = render_views(p, f, view_size)
     image_path = write_output("views","png",data)
-    return CallToolResult(content=[
+    return CallToolResult(structuredContent=report, content=[
         TextContent(type="text", text=image_path),
         ImageContent(type="image", mimeType="image/png", data=base64.b64encode(data).decode("ascii")),
-    ])
+    ] + ([TextContent(type="text", text=json.dumps(report))] if report else []))
 
 
 if __name__ == "__main__":
