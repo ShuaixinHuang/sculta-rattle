@@ -11,8 +11,8 @@
 
 ### [下载离线建模工具 · Download Sculta Studio ↓](https://github.com/ShuaixinHuang/sculta-rattle/raw/refs/heads/main/downloads/Sculta-Studio.zip)
 
-解压后用电脑浏览器打开 **index.html**。修改长方体或棱台尺寸，拖动旋转，点击「下载 OBJ」。另有 9 个固定姿态可预览，配套材质在 `models/`。  
-Extract and open **index.html** in a desktop browser. Edit a box or frustum, drag to orbit and download OBJ. Explore nine fixed poses with companion materials in `models/`.
+解压后用电脑浏览器打开 **index.html**。修改长方体或棱台尺寸，拖动旋转，选择 OBJ 或 STL 下载。另有 9 个固定姿态可预览，配套材质在 `models/`。  
+Extract and open **index.html** in a desktop browser. Edit a box or frustum, drag to orbit and export OBJ or binary STL. Explore nine fixed poses with companion materials in `models/`.
 
 | **28.1×** | **−14.9%** | **10/10** |
 | :---: | :---: | :---: |
@@ -35,7 +35,7 @@ Extract and open **index.html** in a desktop browser. Edit a box or frustum, dra
 ## 快速开始 · Quick start
 
 **离线版 · Offline**　源码中的 `studio/index.html` 用 JavaScript 独立生成两种基础几何体。安装 Python 3 和 NumPy 后运行 `make studio`，生成含机械模型的 `build/Sculta-Studio.zip`。  
-The standalone JavaScript page supports two primitives. Run `make studio` with GNU Make, Bash, Python 3 and NumPy to bundle the mechanical models. For browser tests install Python Playwright and Chromium, then run `make studio-test`.
+The standalone JavaScript page supports two primitives. Run `make studio` with GNU Make, Bash, Python 3 and NumPy to bundle the mechanical models. STL retains individual parts without merging overlaps. For browser tests run `python3 -m pip install playwright`, `python3 -m playwright install chromium`, then `make studio-test`.
 
 **命令行 · CLI**
 
@@ -76,8 +76,8 @@ The base lies at −height/2 and the top at +height/2. Each rectangle is centere
 | :--- | ---: | ---: | ---: |
 | 50 万个盒体 · 500k boxes | 200.33 ms | 7.13 ms ### [下载离线建模工具 · Download Sculta Studio ↓](https://github.com/ShuaixinHuang/sculta-rattle/raw/refs/heads/main/downloads/Sculta-Studio.zip)
 
-解压后用电脑浏览器打开 **index.html**。修改长方体或棱台尺寸，拖动旋转，点击「下载 OBJ」。另有 9 个固定姿态可预览，配套材质在 `models/`。  
-Extract and open **index.html** in a desktop browser. Edit a box or frustum, drag to orbit and download OBJ. Explore nine fixed poses with companion materials in `models/`.
+解压后用电脑浏览器打开 **index.html**。修改长方体或棱台尺寸，拖动旋转，选择 OBJ 或 STL 下载。另有 9 个固定姿态可预览，配套材质在 `models/`。  
+Extract and open **index.html** in a desktop browser. Edit a box or frustum, drag to orbit and export OBJ or binary STL. Explore nine fixed poses with companion materials in `models/`.
 
 | **28.1×** throughput |
 | 内存格式化 · Format 30k records | 91.38 ms | 77.25 ms | **−15.5%** |

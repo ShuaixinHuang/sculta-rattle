@@ -22,7 +22,7 @@ aside{background:#101a24;padding:24px;border-left:1px solid var(--edge)}
 h2{margin:0 0 20px;font-size:20px}small,footer,p,label{color:var(--muted);font-size:13px}
 small{letter-spacing:1px;font:13px monospace}
 #fields{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin:20px 0}
-input,select,#save{width:100%;margin-top:6px}
+input,select,#save,#stl{width:100%;margin-top:6px}
 input{font:16px monospace;color:white}
 #save{color:#091b1e;background:var(--mint);font-weight:700;padding:13px}
 #err{color:#ffb095;margin:10px 0;font-size:14px}
@@ -37,7 +37,7 @@ input{font:16px monospace;color:white}
 <section>
 <canvas id="scene" width="900" height="640" tabindex="0" aria-label="3D"></canvas>
 <nav><span id="name"></span><div><button id="wire"></button> <button id="home"></button></div></nav>
-<footer><span id="hint"></span><small>Z ↑</small></footer>
+<footer><span id="hint"></span><div style="pointer-events:auto"><button id="minus" aria-label="Zoom out">−</button> <button id="plus" aria-label="Zoom in">+</button></div></footer>
 </section>
 <aside>
 <div class="row"><h2 id="title"></h2><button id="reset"></button></div>
@@ -45,7 +45,7 @@ input{font:16px monospace;color:white}
 <div id="fields"></div>
 <div id="err" role="alert"></div>
 <div id="stats"></div>
-<button id="save"></button>
+<button id="save"></button><button id="stl"></button>
 <p id="note"></p>
 </aside>
 </article>
@@ -59,7 +59,7 @@ const defaults={box:[40,24,12],frustum:[40,30,16,10,20]};
 const faces=[[5,6,7,8],[1,4,3,2],[1,2,6,5],[3,4,8,7],[4,1,5,8],[2,3,7,6]];
 const groups=['top','bottom','front','back','left','right'];
 let en=false, kind='frustum', yaw=-.58, pitch=.46, zoom=1, wire=false;
-let obj='', points=[], polys=[], colors=[], dims={};
+let verticesRaw=[], obj='', points=[], polys=[], colors=[], dims={};
 const text=(zh,eng)=>en?eng:zh;
 const canvas=$('scene'), ctx=canvas.getContext('2d');
 function solid(values){
@@ -81,6 +81,7 @@ function parse(source){
   const center=[0,1,2].map(i=>{
     const values=points.map(p=>p[i]);return (Math.min(...values)+Math.max(...values))/2;
   });
+  verticesRaw=points;
   points=points.map(p=>p.map((n,i)=>n-center[i]));
   const radius=Math.max(...points.map(p=>Math.hypot(...p)));
   points=points.map(p=>p.map(n=>n/radius));
@@ -117,7 +118,7 @@ function update(){
   const values=inputs.map(x=>x.valueAsNumber);
   const valid=values.every(n=>Number.isFinite(n)&&n>1e-9&&n<=1e12);
   $('err').textContent=valid?'':text('尺寸须大于 10⁻⁹ 且不超过 10¹²','Enter dimensions above 1e-9 and up to 1e12.');
-  $('save').disabled=!valid;
+  $('stl').disabled=$('save').disabled=!valid;
   obj=valid?(samples[kind]||solid(values)):'';
   if(valid){parse(obj);dims[kind]=inputs.map(x=>x.value)}
   else{points=[];polys=[]}
@@ -135,8 +136,9 @@ function render(){
   $('reset').textContent=text('重置尺寸','Reset size');$('reset').hidden=!basic;
   $('name').textContent=kind.toUpperCase();
   $('save').textContent=text('下载 OBJ','Download OBJ')+' ↓';
+  $('stl').textContent=text('下载 STL','Download STL')+' ↓';
   $('note').textContent=basic?text('按输入单位导出，Z 轴向上。','Exports in your input units, Z up.'):
-    text('固定姿态。完整材质请使用压缩包中的 models 文件夹。','Fixed pose. Use the models folder in the ZIP for materials.');
+    text('固定姿态。STL 保留独立零件。完整材质请使用压缩包中的 models 文件夹。','Fixed pose. STL keeps separate parts. Use the models folder in the ZIP for materials.');
   $('help').textContent=text('离线运行 · 方向键旋转，+ / − 缩放。旋转预览不会改变导出坐标。','Offline · Arrow keys rotate, + / − zoom. View changes leave exported coordinates intact.');
   const names={box:text('长方体','Box'),frustum:text('矩形棱台','Frustum')};
   $('model').replaceChildren(...Object.keys({...names,...samples}).map(k=>new Option(names[k]||k,k)));
@@ -160,12 +162,44 @@ $('reset').onclick=()=>{delete dims[kind];render()};
 $('model').onchange=e=>{kind=e.target.value;home();render()};
 $('lang').onclick=()=>{en=!en;render()};
 $('wire').onclick=()=>{wire=!wire;$('wire').textContent=wire?text('实体','Solid'):text('线框','Wireframe');draw()};
-$('save').onclick=()=>{
-  if(!obj)return;
-  const url=URL.createObjectURL(new Blob([obj.replace(/^(?:mtllib|usemtl) .*\n/gm,'')],{type:'text/plain'}));
-  const link=document.createElement('a');link.href=url;link.download=kind+'.obj';link.click();
+function download(data,extension,type){
+  const url=URL.createObjectURL(new Blob([data],{type}));
+  const link=document.createElement('a');
+  link.href=url;link.download=kind+'.'+extension;link.click();
   setTimeout(()=>URL.revokeObjectURL(url),30000);
+}
+// Each bundled mesh consists of outward-facing quads. Keep model coordinates
+// independent of the normalized preview, camera orientation and zoom.
+function binarySTL(vertices,quads){
+  const buffer=new ArrayBuffer(84+100*quads.length);
+  const view=new DataView(buffer);
+  view.setUint32(80,2*quads.length,true);
+  let pos=84;
+  function triangle(a,b,c){
+    const [x,y,z]=b.map((v,i)=>v-a[i]);
+    const [u,v,w]=c.map((n,i)=>n-a[i]);
+    const normal=[y*w-z*v,z*u-x*w,x*v-y*u];
+    const length=Math.hypot(...normal);
+    if(!length)throw new Error('Degenerate triangle');
+    for(const value of [...normal.map(n=>n/length),...a,...b,...c]){
+      view.setFloat32(pos,value,true);pos+=4;
+    }
+    pos+=2;
+  }
+  for(const face of quads){
+    const [a,b,c,d]=face.map(i=>vertices[i]);
+    triangle(a,b,c);triangle(a,c,d);
+  }
+  return buffer;
+}
+$('save').onclick=()=>{
+  if(obj)download(obj.replace(/^(?:mtllib|usemtl) .*\n/gm,''),'obj','text/plain');
 };
+$('stl').onclick=()=>{
+  if(obj)download(binarySTL(verticesRaw,polys),'stl','model/stl');
+};
+$('plus').onclick=()=>orbit(0,0,1.25);
+$('minus').onclick=()=>orbit(0,0,.8);
 let last;
 canvas.onpointerdown=e=>{canvas.setPointerCapture(e.pointerId);last=[e.clientX,e.clientY]};
 canvas.onlostpointercapture=()=>last=null;
