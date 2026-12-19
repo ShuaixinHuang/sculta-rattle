@@ -52,3 +52,31 @@ studio: showcase-test
 
 studio-test: studio
 	python3 tests/studio.py
+
+# Keep the original engine isolated from the dependency-free geometry build.
+FORMA_REV := bbd102391bb58932fdbcc3a5865486ccb5245487
+ENGINE := build/forma-$(FORMA_REV)
+CARGO_ENGINE = cargo --config 'build.target-dir="$(abspath build/engine-target)"'
+.PHONY: engine-source full full-test studio-full
+engine-source: $(ENGINE)/.ready
+
+$(ENGINE)/.ready:
+	mkdir -p build
+	git init -q $(ENGINE)
+	git -C $(ENGINE) fetch --depth=1 https://github.com/ShuaixinHuang/forma.git $(FORMA_REV)
+	git -C $(ENGINE) checkout --detach FETCH_HEAD
+	test "$$(git -C $(ENGINE) rev-parse HEAD)" = "$(FORMA_REV)"
+	touch $@
+
+full: $(BIN) engine-source
+	$(CARGO_ENGINE) build --manifest-path $(ENGINE)/Cargo.toml --release --locked -p forma-cli -p forma-server -p forma-mcp
+	for name in forma forma-server forma-mcp; do ln -sfn engine-target/release/$$name build/$$name; done
+	install -m755 tools/sculta.sh build/sculta
+
+full-test: full test
+	$(CARGO_ENGINE) test --manifest-path $(ENGINE)/Cargo.toml --locked
+	python3 tests/full.py
+
+studio-full: studio engine-source
+	$(CARGO_ENGINE) build --manifest-path $(ENGINE)/Cargo.toml --locked --profile wasm-release -p forma-wasm --target wasm32-unknown-unknown
+	python3 studio/full.py
