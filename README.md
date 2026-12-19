@@ -40,7 +40,36 @@ For clients using `mcpServers`, replace the paths and restart the client.
 
 The corresponding call is `sculta_pipe` with `{"outer_radius":12,"inner_radius":9,"height":30,"segments":96,"format":"stl"}`.
 Other tools: `sculta_box`, `sculta_frustum`, `sculta_cylinder`, `sculta_cone`, `sculta_sphere`, `sculta_torus`, `sculta_revolve`.
-All eight save unique local files (OBJ by default, binary STL on request) and return the path, byte size, XYZ extents and mesh counts. Output defaults to `build/models`. Units are chosen by the caller. Open the saved path in Studio for preview. The server handles geometry generation only and exposes no arbitrary command or file-reading tools.
+All eight save unique local files (OBJ by default, binary STL on request) and return the path, byte size, XYZ extents and mesh counts. Output defaults to `build/models`. Units are chosen by the caller. Open the saved path in Studio for preview. The server can also edit local solids using the following tool.
+
+#### 组合建模与编辑 · AI solid editing
+
+更新依赖后重启 MCP 服务。示例提示词「制作外径 80、厚 8 的法兰，凸台直径 36、高出 11，中心通孔直径 16，在直径 60 的分度圆上均布六个直径 6 的通孔，保存 STL。」
+
+Call `sculta_compose` with these arguments. Sculta generates the primitives and Manifold performs mesh Booleans in Python.
+
+```json
+{
+  "format": "stl",
+  "steps": [
+    {"op":"base","shape":"cylinder","dimensions":[40,8]},
+    {"op":"union","shape":"cylinder","dimensions":[18,12],"translate":[0,0,9]},
+    {"op":"difference","shape":"cylinder","dimensions":[8,24],"translate":[0,0,5]},
+    {"op":"difference","shape":"cylinder","dimensions":[3,12],"translate":[30,0,0],"copies":6}
+  ]
+}
+```
+
+编辑已有模型时，把封闭、朝外、无自交的 OBJ（三角面或凸四边形）或二进制 STL 放在专用输出目录，首步使用文件名。新结果另存，材质和参数历史不会保留。以下示例截取 Z 在 −3 到 3 之间的部分（XY 限于 100 × 100）。
+
+```json
+{"steps":[
+  {"op":"base","shape":"model","filename":"flange.stl"},
+  {"op":"intersection","shape":"box","dimensions":[100,100,6]}
+]}
+```
+
+Use a dedicated output directory containing only models the client may read. Replace flange.stl with the actual basename. Inputs must be closed, consistently outward, non-self-intersecting solids (OBJ triangles/convex quads or binary STL, ≤16 MiB). No repair or self-intersection check. Each operand is scaled, rotated in degrees around XYZ, translated, then optionally repeated around world Z. Copies form a union before the step. Up to 64 steps, 128 instances and 500,000 triangles per operand/result. Output is a new mesh without materials or feature history. Volume is in cubic model units before STL float32 conversion.
 
 ### 大模型导入 · Large mesh viewer
 
