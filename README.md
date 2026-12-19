@@ -1,8 +1,8 @@
 <h1 align="center"><img src="showcase/identity.svg" width="100%" alt="Sculta Rattle · Rust → Rattle · OBJ"></h1>
 
 <p align="center">
-  <strong>Sculta 是基于 Rattle 的开源三维建模工具。</strong> 通过 MCP 让 AI 生成参数化零件、检查装配干涉、导出行星齿轮动画。在离线 Studio 中查看大型 OBJ 和 STL 模型。<br>
-  <strong>Sculta is an open-source 3D modeling toolkit built with Rattle.</strong> Use MCP to design parametric parts with AI, check assemblies for interference and animate planetary gears. Explore large OBJ and STL models offline in Studio.
+  <strong>Sculta 是基于 Rattle 的开源三维建模工具。</strong> 通过 MCP 让 AI 生成参数化零件、定位齿轮干涉、导出 CSV 报告和行星齿轮动画。在离线 Studio 中查看大型 OBJ 和 STL 模型。<br>
+  <strong>Sculta is an open-source 3D modeling toolkit built with Rattle.</strong> Use MCP to design parametric parts with AI, trace gear interference, export CSV reports and animate planetary gears. Explore large OBJ and STL models offline in Studio.
 </p>
 
 <p align="center">
@@ -77,6 +77,16 @@ The 960 × 540 MP4 shows the carrier orbit at 6 rpm and each planet spinning at 
 每帧检查各行星轮与太阳轮、内齿圈的重叠。返回视频路径、从 0 开始的干涉帧编号和单对齿轮最大重叠体积。帧间干涉可能漏检。提高帧率或降低转速可增加每转采样数。
 
 `interference_frames` flags sampled overlap areas above 10⁻⁶ × module². `peak_pair_volume` is the largest sampled pair area times face width, in cubic model units. This is a kinematic preview with simplified roots. It excludes loads, deformation and between-frame checks.
+
+##### 干涉报告 · Pair diagnostics
+
+只检查齿轮时，向 `sculta_planetary_motion` 发送以下参数。关闭视频可跳过绘图和编码。这里故意将行星轮偏转 10°，方便复现错齿。
+
+```json
+{"module":1,"width":6,"rpm":21,"seconds":4,"fps":24,"phase_error_deg":10,"export_csv":true,"video":false}
+```
+
+`worst_interference` identifies the largest overlap above the threshold by frame, time in seconds, planet name and mating gear. It is null when no sample crosses the threshold. The CSV at `csv_path` lists every sampled pair, including zero overlap. This example produces 576 rows plus a header. Filter `interference` to 1 to locate affected pairs. Set `video` to true for a matching MP4. Both file paths are null when both exports are disabled.
 
 #### 装配、干涉检测与零件清单 · Static assemblies
 

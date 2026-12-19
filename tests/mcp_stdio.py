@@ -407,6 +407,23 @@ async def exercise(folder):
         assert offset["carrier_rpm"] == -6 and offset["planet_rpm"] == 14
         assert offset["peak_pair_volume"] > motion["peak_pair_volume"]
         assert offset["interference_frames"] == list(range(12))
+        before = set(folder.iterdir())
+        scan = (await invoke("planetary_motion", module=2, width=6, rpm=-21, seconds=1,
+                             fps=12, phase_error_deg=10, export_csv=True, video=False)).structuredContent
+        report = Path(scan["csv_path"])
+        assert scan["path"] is None and set(folder.iterdir()) - before == {report}
+        assert scan["peak_pair_volume"] == offset["peak_pair_volume"]*4
+        with report.open(newline="") as source:
+            rows = list(csv.DictReader(source))
+        assert len(rows) == 12*3*2
+        assert {(r["planet"], r["mate"]) for r in rows} == {
+            (f"planet_{i}", mate) for i in range(1,4) for mate in ("ring","sun")}
+        top = max(rows, key=lambda r: float(r["overlap_volume"]))
+        assert scan["worst_interference"] == dict(frame=int(top["frame"]),
+            seconds=int(top["frame"])/12, planet=top["planet"], mate=top["mate"],
+            overlap_volume=float(top["overlap_volume"]))
+        assert {int(r["frame"]) for r in rows if r["interference"] == "1"} == set(scan["interference_frames"])
+        assert motion["csv_path"] is None
         print("Mechanical parts, flange contours and planetary assembly passed")
 
 

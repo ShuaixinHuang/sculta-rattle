@@ -1,5 +1,7 @@
 """Fixed-ring planetary kinematics and sampled tooth interference."""
 # SPDX-License-Identifier: GPL-3.0-or-later
+import csv
+import io
 import math
 from pathlib import Path
 import subprocess
@@ -99,10 +101,12 @@ def register(server, write_output):
         rpm: Annotated[float, Field(ge=-120, le=120)] = 10,
         seconds: Annotated[int, Field(ge=1, le=10)] = 4,
         fps: Annotated[int, Field(ge=12, le=30)] = 24,
+        export_csv: bool = False, video: bool = True,
         phase_error_deg: Annotated[float, Field(ge=-180, le=180)] = 0,
     ) -> dict[str, object]:
         """Animate a fixed-ring stage to MP4. Sample tooth overlap at each frame.
         Signed sun rpm. Optional angular assembly error applied to all planets.
+        Set export_csv for pair results or video=false to skip encoding.
         Frame indices start at zero. Samples can miss overlap between frames."""
         if not rpm:
             raise ValueError("Supply nonzero sun rpm")
@@ -116,6 +120,12 @@ def register(server, write_output):
         driver = gear_outline(sun_teeth, 1)
         satellite = gear_outline(planet_teeth, 1)
         peaks = []
+        worst = {}
+        report = io.StringIO()
+        writer = csv.writer(report)
+        writer.writerow(["frame", "seconds", "planet", "mate", "overlap_volume", "interference"])
+        volume_scale = module**2*width
+        threshold = 1e-6
 
         def frames():
             for index in range(seconds*fps):
@@ -132,12 +142,37 @@ def register(server, write_output):
                     points = rotate(satellite, phase) + offset
                     placed.append((points, phase))
                     planet = md.CrossSection([points])
-                    peak = max(peak, (planet ^ center).area(), (planet - space).area())
+                    pairs = (("sun", (planet ^ center).area()), ("ring", (planet - space).area()))
+                    for mate, area in pairs:
+                        peak = max(peak, area)
+                        volume = area*volume_scale
+                        name = f"planet_{i+1}"
+                        if export_csv:
+                            writer.writerow([index, t, name, mate, volume, int(area > threshold)])
+                        if area > threshold and volume > worst.get("overlap_volume", 0):
+                            worst.update(frame=index, seconds=t, planet=name, mate=mate,
+                                         overlap_volume=volume)
                 peaks.append(peak)
-                yield render(ring, (sun, angle), placed, ratio, rpm, carrier, spin, t, peak > 1e-6)
+                if video:
+                    yield render(ring, (sun, angle), placed, ratio, rpm, carrier, spin, t,
+                                 peak > threshold)
 
-        data = encode(frames(), fps)
-        return dict(path=write_output("planetary", "mp4", data), frames=len(peaks),
+        path = csv_path = None
+        if video:
+            path = write_output("planetary", "mp4", encode(frames(), fps))
+        else:
+            # Exhaust the same sampling loop without rendering or starting FFmpeg.
+            for _ in frames():
+                pass
+        if export_csv:
+            try:
+                csv_path = write_output("planetary", "csv", report.getvalue().encode())
+            except Exception:
+                if path:
+                    Path(path).unlink(missing_ok=True)
+                raise
+        return dict(path=path, csv_path=csv_path, worst_interference=worst or None,
+                    frames=len(peaks),
                     fps=fps, ring_teeth=nr, ratio=ratio, carrier_rpm=carrier, planet_rpm=spin,
-                    peak_pair_volume=max(peaks)*module**2*width,
-                    interference_frames=[i for i, value in enumerate(peaks) if value > 1e-6])
+                    peak_pair_volume=max(peaks)*volume_scale,
+                    interference_frames=[i for i, value in enumerate(peaks) if value > threshold])
