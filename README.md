@@ -1,6 +1,12 @@
 # Sculta Rattle · Rust → Rattle
 
-**[▶ 中文宣传片](https://raw.githubusercontent.com/ShuaixinHuang/sculta-rattle/main/showcase/promo/Sculta-Rattle-Promo-ZH.mp4)**　·　**[▶ English trailer](https://raw.githubusercontent.com/ShuaixinHuang/sculta-rattle/main/showcase/promo/Sculta-Rattle-Promo-EN.mp4)**　·　60 s · 1080p
+### 中文宣传片　·　60 秒静音循环　·　[1080p 有声版](https://raw.githubusercontent.com/ShuaixinHuang/sculta-rattle/main/showcase/promo/Sculta-Rattle-Promo-ZH.mp4)
+
+![Sculta Rattle 中文宣传片，展示十二段模型动画、渐进迁移与盒体性能对比](showcase/promo/Sculta-Rattle-Promo-ZH.webp)
+
+### English trailer　·　60 s silent loop　·　[1080p with sound](https://raw.githubusercontent.com/ShuaixinHuang/sculta-rattle/main/showcase/promo/Sculta-Rattle-Promo-EN.mp4)
+
+![Sculta Rattle trailer featuring twelve animations, incremental migration and box benchmarks](showcase/promo/Sculta-Rattle-Promo-EN.webp)
 
 **一份源码，两条编译路径。** 用 Rattle 的 Rust 方言逐个函数迁移几何内核，保留现有的 Rust 类型、循环和测试。修改一次 [`src/main.rt`](src/main.rt)，无需同步维护第二份实现。
 
