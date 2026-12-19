@@ -2,6 +2,10 @@
 
 Generate closed, Z-up meshes from dimensions on the command line. Version 0.1.0 includes a box and a rectangular frustum. Both export Wavefront OBJ with eight vertices, six outward-facing quads and named face groups.
 
+[![Watch the English demo. Kite spreads its wings, Bastion raises its guard and Pulse reaches forward.](showcase/preview.gif)](showcase/Sculta-Rattle-EN.mp4)
+
+**[Watch the English demo · 36 seconds](showcase/Sculta-Rattle-EN.mp4)** · [中文版](showcase/Sculta-Rattle.mp4) · [Animation source](showcase/motion.py)
+
 ## Build and run
 
 Use GNU Make, Bash, rustc and Python 3. The default build strips the Rattle dialect attribute from `src/main.rt` and compiles the same geometry code with rustc.
@@ -42,7 +46,7 @@ GPL-3.0-or-later. See [LICENSE](LICENSE) and [source attribution](NOTICE.md).
 
 ## Rattle migration showcase
 
-[Watch the 36-second demo (MP4, Chinese)](showcase/Sculta-Rattle.mp4) · [Model generator](showcase/models.py) · [Renderer](showcase/render.py)
+[English film](showcase/Sculta-Rattle-EN.mp4) · [Model generator](showcase/models.py) · [Renderer](showcase/render.py)
 
 The port extends the original Rust box routine with a shared frustum path and CLI.
 The three original mechs are external assemblies of the two example meshes.
@@ -55,7 +59,9 @@ Debian fonts-noto-cjk and fonts-dejavu-core in the default system locations.
 
 ```sh
 make showcase-test    # regenerate build/*.obj and *.mtl, check exported faces
-make showcase-video   # rebuild showcase/Sculta-Rattle.mp4 with original audio
+make showcase-video     # English MP4 with original music
+make showcase-video-zh  # Chinese MP4
+python3 showcase/preview.py  # README animation from the English MP4
 ```
 
 Kite (394 parts), Bastion (370) and Pulse (366) have 6,780 quads total.

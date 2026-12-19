@@ -35,6 +35,10 @@ build/depth.so: showcase/depth.cpp
 	mkdir -p build
 	$(CXX) -std=c++17 -O3 -shared -fPIC $< -o $@
 
-showcase-video: showcase-test build/depth.so
-	set -o pipefail; python3 showcase/render.py | ffmpeg -y -loglevel error -f rawvideo -pix_fmt rgb24 -s 1920x1080 -r 25 -i - -an -c:v libx264 -threads 4 -preset veryfast -crf 24 -pix_fmt yuv420p build/silent.mp4
-	ffmpeg -y -loglevel error -i build/silent.mp4 -i build/music.wav -c:v copy -c:a aac -movflags faststart showcase/Sculta-Rattle.mp4
+showcase-video: LANG_FLAG = --en
+showcase-video: MOVIE = Sculta-Rattle-EN
+showcase-video-zh: MOVIE = Sculta-Rattle
+.PHONY: showcase-video-zh
+showcase-video showcase-video-zh: showcase-test build/depth.so
+	set -o pipefail; python3 showcase/render.py $(LANG_FLAG) | ffmpeg -y -loglevel error -f rawvideo -pix_fmt rgb24 -s 1920x1080 -r 25 -i - -an -c:v libx264 -threads 4 -preset veryfast -crf 24 -pix_fmt yuv420p build/silent.mp4
+	ffmpeg -y -loglevel error -i build/silent.mp4 -i build/music.wav -c:v copy -c:a aac -movflags faststart showcase/$(MOVIE).mp4

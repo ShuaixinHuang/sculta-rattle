@@ -26,4 +26,6 @@ jobs:
           make showcase-test build/depth.so
           sudo apt-get update
           sudo apt-get install -y ffmpeg
-          ffmpeg -v error -xerror -i showcase/Sculta-Rattle.mp4 -f null -
+          for video in showcase/Sculta-Rattle{,-EN}.mp4; do
+            ffmpeg -v error -xerror -i "$video" -f null -
+          done

@@ -19,6 +19,8 @@ def font(s, k):
     return ImageFont.truetype('/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf' if k == 2 else '/usr/share/fonts/opentype/noto/NotoSansCJK-' + ('Bold' if k else 'Regular') + '.ttc', s, index=0 if k == 2 else 2)
 
 def label(x, y, t, s, c=w, k=0):
+    while font(s, k).getlength(t) > 835:
+        s -= 1
     d.text((x, y), t, c, font(s, k), anchor='lm')
 sr = 44100
 out = np.zeros(36 * sr)
@@ -33,6 +35,8 @@ with wave.open('build/music.wav', 'wb') as g:
     g.setparams((1, 2, sr, 0, 'NONE', ''))
     g.writeframes((out * 32767).astype('<i2').tobytes())
 shots = [(0, '01   /   SCULTA RATTLE', '为什么迁到 Rattle？', '保留 Rust 建模逻辑，', '逐步引入契约与证明。', 'Rust  →  Rattle   /   v0.1.0'), (1, '02   /   PORT', '从长方体到装甲', '原版 make_box 生成长方体。', '改写后，改变顶面尺寸就能生成棱台。', 'box   +   frustum    /    外部脚本装配'), (1, '03   /   WORKFLOW', '参数直接变成 OBJ', '两种形状共用顶点和面生成逻辑。', '输入五个尺寸，导出一个棱台零件。', 'sculta-rattle frustum 40 30 16 10 20 > part.obj'), (2, '04   /   RUST DIALECT', '保留 Rust 工作流', '同一份几何源码，默认用 rustc 构建。', '原生 Rattle 入口沿用相同的测试。', 'src/main.rt     /     #![dialect(Rust)]'), (2, '05   /   MESH TEST', '1,130 个零件通过测试', '逐件检查闭合性和面朝向。', '三台机甲，共 6,780 个四边形面。', '实测   /   Python 检查装配脚本导出的 OBJ'), (0, '06   /   CONTRACTS', '从测试走向证明', 'Rattle 支持用契约描述预期结果。', '下一步，尝试证明每条边都有反向边。', '验证计划   /   原生编译与证明尚未完成'), (0, '07   /   BUILD SPEED', '调试构建目标 10×', '相对 Rust，Rattle 追求更快的编译。', '增量构建目标低于 100 毫秒。', 'Rattle 官方目标   /   本项目尚未实测'), (1, '08   /   NEXT TEST', '导出速度怎么比？', '固定硬件、尺寸和输出方式，', '分别计时编译和批量导出。', '待测   /   rustc 与原生 Rattle'), (2, '09   /   OPEN SOURCE', '从一次测试开始', '运行 make showcase-test，', '复查三台机甲的网格。', 'github.com/ShuaixinHuang/sculta-rattle')]
+if "--en" in sys.argv:
+    from english import shots
 size = 1350
 Y, X = np.ogrid[-1:1:1350j, -1:1:1350j]
 bg = np.uint8([9, 15, 26] + np.exp(-2.8 * (X * X + Y * Y))[:, :, None] * [24, 37, 55])
