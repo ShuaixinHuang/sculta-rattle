@@ -1,8 +1,8 @@
 <h1 align="center"><img src="showcase/identity.svg" width="100%" alt="Sculta Rattle · Rust → Rattle · OBJ"></h1>
 
 <p align="center">
-  <strong>一份几何源码，两条编译路径。</strong> 复用 Rust 代码，逐个函数迁移到 Rattle，生成可直接使用的 OBJ 网格。<br>
-  <strong>One geometry kernel, two build paths.</strong> Reuse Rust code, migrate one function at a time and export OBJ meshes.
+  <strong>Sculta 是基于 Rattle 的开源三维建模工具。</strong> 通过 MCP 让 AI 生成参数化零件、检查装配干涉、导出行星齿轮动画。在离线 Studio 中查看大型 OBJ 和 STL 模型。<br>
+  <strong>Sculta is an open-source 3D modeling toolkit built with Rattle.</strong> Use MCP to design parametric parts with AI, check assemblies for interference and animate planetary gears. Explore large OBJ and STL models offline in Studio.
 </p>
 
 <p align="center">
@@ -58,9 +58,25 @@ Each tool accepts `format` (OBJ by default, or STL). Use one length unit through
 | `sculta_spring` | `{"mean_diameter":20,"wire":2,"pitch":5,"turns":6}` |
 | `sculta_bearing` | `{"outer":32,"bore":12,"width":10,"balls":8}` |
 
-- The 20° spur gear uses sampled involute flanks and simplified roots. Planetary output includes sun, planet and ring files. Pass the returned `parts` directly to `sculta_assemble`. The example gives a 60-tooth ring and a nominal 3.5:1 ratio with fixed ring, sun input and carrier output. No carrier, shafts or motion simulation are included. A static check cannot establish clearance throughout rotation.
+- The 20° spur gear uses sampled involute flanks and simplified roots. Planetary output includes sun, planet and ring files. Pass the returned `parts` directly to `sculta_assemble`. The example gives a 60-tooth ring and a nominal 3.5:1 ratio with fixed ring, sun input and carrier output. The static meshes omit the carrier and shafts. Use `sculta_planetary_motion` for a motion preview.
 - Fastener kinds are `bolt`, `nut` and `washer`. Specify shank diameter and length for bolts or through-hole diameter and thickness for nuts and washers. Outer is hex width across flats or washer diameter. Bolt head height is 0.65 times shank diameter. Threads are omitted.
 - The bearing uses separate balls and straight rings without a cage or grooves. The spring has open coils and flat section caps. Flanges return hole centers for placing fasteners.
+
+#### 行星齿轮动画 · Planetary motion
+
+> 让太阳轮以每分钟 21 转驱动三个行星轮，固定内齿圈，导出 4 秒 MP4，并列出发生齿形干涉的帧。
+
+Update MCP dependencies with `.venv/bin/python -m pip install -r tools/requirements-mcp.txt` and restart the server. Call `sculta_planetary_motion` with
+
+```json
+{"module":1,"width":6,"sun_teeth":24,"planet_teeth":18,"planets":3,"rpm":21,"seconds":4,"fps":24}
+```
+
+The 960 × 540 MP4 shows the carrier orbit at 6 rpm and each planet spinning at −14 rpm in the fixed frame. Negative input reverses motion. Try `phase_error_deg: 10` to offset all planets by half a tooth in this example.
+
+每帧检查各行星轮与太阳轮、内齿圈的重叠。返回视频路径、从 0 开始的干涉帧编号和单对齿轮最大重叠体积。帧间干涉可能漏检。提高帧率或降低转速可增加每转采样数。
+
+`interference_frames` flags sampled overlap areas above 10⁻⁶ × module². `peak_pair_volume` is the largest sampled pair area times face width, in cubic model units. This is a kinematic preview with simplified roots. It excludes loads, deformation and between-frame checks.
 
 #### 装配、干涉检测与零件清单 · Static assemblies
 

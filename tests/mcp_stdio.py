@@ -386,12 +386,27 @@ async def exercise(folder):
         before = set(folder.iterdir())
         for tool, kwargs in [
             ("planetary",dict(module=1,width=4,planets=5)),
+            ("planetary_motion",dict(module=1,width=4,rpm=0)),
             ("gear",dict(teeth=24,module=1,width=2,bore=22)),
             ("spring",dict(mean_diameter=8,wire=2,pitch=1,turns=2)),
             ("flange",dict(outer=30,bore=10,thickness=4,bolt_circle=28,hole_diameter=5,holes=6)),
         ]:
             assert (await client.call_tool("sculta_"+tool,kwargs)).isError
         assert set(folder.iterdir()) == before
+        from imageio_ffmpeg import read_frames
+        motion = (await invoke("planetary_motion", module=1, width=6, rpm=21,
+                               seconds=1, fps=12)).structuredContent
+        assert motion["ratio"] == 3.5 and motion["carrier_rpm"] == 6
+        assert motion["planet_rpm"] == -14
+        video = read_frames(motion["path"])
+        assert next(video)["size"] == (960, 540)
+        frames = list(video)
+        assert len(frames) == motion["frames"] == 12 and frames[0] != frames[-1]
+        offset = (await invoke("planetary_motion", module=1, width=6, rpm=-21,
+                               seconds=1, fps=12, phase_error_deg=10)).structuredContent
+        assert offset["carrier_rpm"] == -6 and offset["planet_rpm"] == 14
+        assert offset["peak_pair_volume"] > motion["peak_pair_volume"]
+        assert offset["interference_frames"] == list(range(12))
         print("Mechanical parts, flange contours and planetary assembly passed")
 
 

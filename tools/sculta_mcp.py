@@ -9,6 +9,7 @@ from mesh_ops import arrays, render_views, repair_mesh, simplify_mesh
 from section_export import section_bytes
 from assembly import Axis, Instance, place, check_pairs, layout, export_geometry, bill
 import mechanical
+import planetary_motion
 import argparse
 from array import array
 from itertools import product
@@ -911,6 +912,7 @@ def export_component(name, fmt, solid, **metadata):
     return {**saved.model_dump(include=set(ModelResult.model_fields) | {"volume"}), **metadata}
 
 
+planetary_motion.register(server, write_output)
 mechanical.register(server, make_primitive, export_component)
 
 

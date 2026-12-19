@@ -14,6 +14,18 @@ Fmt = Literal["obj", "stl"]
 Teeth = Annotated[int, Field(ge=18, le=120)]
 
 
+def planetary_layout(sun_teeth, planet_teeth, planets, module):
+    ring = sun_teeth+2*planet_teeth
+    orbit = (sun_teeth+planet_teeth)*module/2
+    if (ring+sun_teeth)%planets:
+        raise ValueError("Sun plus ring tooth count must be divisible by planet count")
+    if 2*orbit*math.sin(math.pi/planets) <= (planet_teeth+2)*module:
+        raise ValueError("Planet tip circles overlap")
+    if ring > 180 or sun_teeth+ring+planets*planet_teeth > 640:
+        raise ValueError("Reduce tooth count or planet count for the assembly budget")
+    return ring, orbit
+
+
 def gear_outline(teeth, module, internal_space=False):
     """Sample both involute flanks. Root transitions are radial, without fillets."""
     pressure = math.radians(20)
@@ -169,14 +181,7 @@ def register(server, primitive, export):
                          format: Fmt = "obj") -> dict[str, object]:
         """Static planetary layout with three reusable models and sculta_assemble inputs.
         No carrier or shafts. The nominal speed ratio assumes fixed ring and sun input."""
-        ring = sun_teeth+2*planet_teeth
-        orbit = (sun_teeth+planet_teeth)*module/2
-        if (ring+sun_teeth)%planets:
-            raise ValueError("Sun plus ring tooth count must be divisible by planet count")
-        if 2*orbit*math.sin(math.pi/planets) <= (planet_teeth+2)*module:
-            raise ValueError("Planet tip circles overlap")
-        if ring > 180 or sun_teeth+ring+planets*planet_teeth > 640:
-            raise ValueError("Reduce tooth count or planet count for the assembly budget")
+        ring, orbit = planetary_layout(sun_teeth, planet_teeth, planets, module)
         solids = {
             "sun": spur(sun_teeth,module,width,sun_bore),
             "planet": spur(planet_teeth,module,width,planet_bore),
