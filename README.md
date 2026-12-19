@@ -443,12 +443,25 @@ struct Point {
 | 构建路径 · Build path | 命令 · Command | 源码 · Source |
 | --- | --- | --- |
 | 默认 · rustc | `make test` | 移除首行 · Strip the dialect line |
-| 实验性 · Rattle | `make native-test RATTLE_DIR=…` | 保留原文 · Read `src/main.rt` directly |
+| 实验性 · Rattle | `make native-check` | 保留原文 · Read `src/main.rt` directly |
 
 <details>
 <summary>原生构建与输出对比 · Native build and output comparison</summary>
 
-The source uses [Rattle's Rust dialect](https://github.com/anthropics/rattle/tree/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/tests/first_programs). On x86-64 Linux, [bootstrap the compiler](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/README.md#building-from-source), then run the native target.
+The source uses [Rattle's Rust dialect](https://github.com/anthropics/rattle/tree/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/tests/first_programs). The optional bootstrap follows the [upstream build](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/README.md#building-from-source).
+
+首次运行需 x86-64 Linux、AVX2、网络、Git、GCC、rustup/Cargo、Bazelisk（命令名 bazel）、flock、Bash 4.4+、GNU coreutils 8.31+ 和 Python 3。上游估计 12 核、32 GiB 内存下首次自举约 4–6 小时，预留至少 10 GB 磁盘空间。默认 make test 不下载编译器。
+
+On x86-64 Linux with AVX2, install Git, GCC, rustup/Cargo, Bazelisk as bazel, flock, Bash 4.4+, GNU coreutils 8.31+ and Python 3. Allow 32 GiB RAM, 10 GB of disk and network access. Bootstrap may take 4–6 hours on 12 cores.
+
+```sh
+make compiler-doctor  # host checks only
+make native-check     # bootstrap if needed, build both CLIs, test and compare outputs
+```
+
+可单独执行 make compiler-source 下载固定版本，或 make compiler 构建编译器。已有编译器时可指定 RATTLE_DIR。仅使用可信源码和本地编译器。
+
+The compiler cache defaults to `$XDG_CACHE_HOME/sculta-rattle` or `~/.cache/sculta-rattle`, outside make clean. Set RATTLE_CACHE to relocate it. RATTLE_SOURCE selects a trusted Git mirror or local repository containing the pinned revision. Cargo and Bazel may still need network access. To use a prebuilt upstream workspace without bootstrapping:
 
 ```sh
 make native-test RATTLE_DIR=/absolute/path/to/rattle/rattle
@@ -484,4 +497,3 @@ The suite compares OBJ examples, checks every directed edge against its reverse,
 ---
 
 [GPL-3.0-or-later](LICENSE)　·　[来源说明 · Attribution](NOTICE.md)　·　[几何源码 · Source](src/main.rt)　·　[全部视频 · Clips](showcase/films)
-
