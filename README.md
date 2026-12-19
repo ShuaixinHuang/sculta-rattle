@@ -465,6 +465,20 @@ The renderer uses a software depth buffer and screen-space shading.
 
 <a name="migration"></a>
 
+## 内置编译器 · Embedded compiler
+
+可用 `make cli-musl` 构建并测试 Linux x86-64 静态兼容版，需要 rustup 安装 x86_64-unknown-linux-musl 目标。这个目标使用 rustc。
+
+If Bazel cannot reach its registry, try `make compiler-pack RATTLE_LIBS=source`. This experimental mode packages the native compiler with seven standard library source trees. Each offline build recompiles those libraries. It still requires the initial Cargo bootstrap. The default pack uses precompiled Bazel libraries.
+
+源码开发包自带 `vendor/rattle-source.pack`。解压后运行 `make compiler-source` 可离线还原固定版本的完整上游源码。首次自举仍需 Rust 工具链、Bazelisk 和依赖下载。普通 Git 检出不含大文件，默认从上游下载。
+
+On a prepared x86-64 Linux AVX2 host, run `make compiler-pack` to build the compiler and seven libraries. The target copies library files out of Bazel, checks the standalone compiler against Sculta and runs geometry tests before creating `build/Sculta-Rattle-Compiler-linux-x86_64.tar.gz`. A failed build does not produce a new package.
+
+将可信的编译器压缩包解压到项目根目录，运行 `make native-test`。存在 `vendor/rattle` 时优先使用内置工具链，无需 Bazel 或 rustup。显式指定 RATTLE_DIR 可改用外部工具链。
+
+Extract a trusted binary pack into the project root. Run `make native` to compile locally, or `make native-test` with Python 3. The loader checks bundled files with sha256sum. Checksums detect corruption but do not authenticate a download. Use only trusted packages and source. Native compilation remains experimental and uses `--unproved`.
+
 ## 渐进迁移 · Migration
 
 在已有 Rust 函数上方声明方言。默认构建只移除首行，交给 rustc 编译。原生 Rattle 目标保留首行，读取同一份源码。这样可以沿用现有测试，逐步验证迁移。
@@ -489,12 +503,25 @@ struct Point {
 | 构建路径 · Build path | 命令 · Command | 源码 · Source |
 | --- | --- | --- |
 | 默认 · rustc | `make test` | 移除首行 · Strip the dialect line |
-| 实验性 · Rattle | `make native-test RATTLE_DIR=…` | 保留原文 · Read `src/main.rt` directly |
+| 实验性 · Rattle | `make native-check` | 保留原文 · Read `src/main.rt` directly |
 
 <details>
 <summary>原生构建与输出对比 · Native build and output comparison</summary>
 
-The source uses [Rattle's Rust dialect](https://github.com/anthropics/rattle/tree/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/tests/first_programs). On x86-64 Linux, [bootstrap the compiler](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/README.md#building-from-source), then run the native target.
+The source uses [Rattle's Rust dialect](https://github.com/anthropics/rattle/tree/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/tests/first_programs). The optional bootstrap follows the [upstream build](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/README.md#building-from-source).
+
+首次运行需 x86-64 Linux、AVX2、网络、Git、GCC、rustup/Cargo、Bazelisk（命令名 bazel）、flock、Bash 4.4+、GNU coreutils 8.31+ 和 Python 3。上游估计 12 核、32 GiB 内存下首次自举约 4–6 小时，预留至少 10 GB 磁盘空间。默认 make test 不下载编译器。
+
+On x86-64 Linux with AVX2, install Git, GCC, rustup/Cargo, Bazelisk as bazel, flock, Bash 4.4+, GNU coreutils 8.31+ and Python 3. Allow 32 GiB RAM, 10 GB of disk and network access. Bootstrap may take 4–6 hours on 12 cores.
+
+```sh
+make compiler-doctor  # host checks only
+make native-check     # bootstrap if needed, build both CLIs, test and compare outputs
+```
+
+可单独执行 make compiler-source 下载固定版本，或 make compiler 构建编译器。已有编译器时可指定 RATTLE_DIR。仅使用可信源码和本地编译器。
+
+The compiler cache defaults to `$XDG_CACHE_HOME/sculta-rattle` or `~/.cache/sculta-rattle`, outside make clean. Set RATTLE_CACHE to relocate it. RATTLE_SOURCE selects a trusted Git mirror or local repository containing the pinned revision. Cargo and Bazel may still need network access. To use a prebuilt upstream workspace without bootstrapping:
 
 ```sh
 make native-test RATTLE_DIR=/absolute/path/to/rattle/rattle

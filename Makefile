@@ -10,19 +10,54 @@ $(BIN): src/main.rt Makefile
 	rustc --edition=2021 -D warnings -O build/main.rs -o $@
 
 test: $(BIN)
+	bash tests/toolchain.sh
 	python3 tests/geometry.py $(BIN)
 
+TOOLCHAIN := bash tools/rattle-toolchain.sh
+export RATTLE_DIR RATTLE_CACHE RATTLE_SOURCE RATTLE_LIBS
+.PHONY: compiler-doctor compiler-source compiler native-check
+compiler-doctor:
+	@$(TOOLCHAIN) doctor
+
+compiler-source:
+	@$(TOOLCHAIN) source
+
+compiler:
+	@$(TOOLCHAIN) build
+
+.PHONY: compiler-pack
+compiler-pack: compiler
+	bash tools/embedded.sh pack
+
+EMBEDDED := $(if $(strip $(RATTLE_DIR)),,$(wildcard vendor/rattle))
+ifneq ($(EMBEDDED),)
 native:
-	@test -x "$(RATTLE_DIR)/build/rattle" || { echo "Set RATTLE_DIR to the bootstrapped rattle/ directory"; exit 1; }
+	bash tools/embedded.sh native
+else ifeq ($(RATTLE_LIBS),source)
+native: compiler
+	bash tools/embedded.sh source
+else
+native: compiler
 	mkdir -p build
-	cd "$(RATTLE_DIR)" && bazel build --output_groups=code //library/{core,os,access,heap,global,alloc,std}
-	cd "$(RATTLE_DIR)" && build/rattle build --unproved --crate-name sculta_rattle \
+	dir=$$($(TOOLCHAIN) path) && cd "$$dir" && bazel build --output_groups=code //library/{core,os,access,heap,global,alloc,std}
+	dir=$$($(TOOLCHAIN) path) && cd "$$dir" && build/rattle build --unproved --crate-name sculta_rattle \
 	  --output "$(CURDIR)/build/sculta-rattle-native" --library-crates core,os,access,heap,global,alloc,std \
 	  $$(for c in core os access heap global alloc std; do echo $$c=bazel-bin/library/$$c/$$c.rti; done) \
 	  "sculta_rattle=$(CURDIR)/src/main.rt,core,std"
+endif
 
 native-test: native
 	python3 tests/geometry.py build/sculta-rattle-native
+
+native-check: test native-test
+	python3 tests/compare_cli.py $(BIN) build/sculta-rattle-native --rounds 2
+
+.PHONY: cli-musl
+cli-musl: src/main.rt
+	mkdir -p build
+	sed '1{/^#!\[dialect(Rust)\][[:space:]]*$$/d;}' $< > build/compat.rs
+	rustc --target x86_64-unknown-linux-musl --edition=2021 -D warnings -O -C strip=symbols -C linker=rust-lld build/compat.rs -o build/sculta-rattle-musl
+	python3 tests/geometry.py build/sculta-rattle-musl
 
 clean:
 	rm -rf build
