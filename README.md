@@ -42,6 +42,30 @@ The corresponding call is `sculta_pipe` with `{"outer_radius":12,"inner_radius":
 Other tools: `sculta_box`, `sculta_frustum`, `sculta_cylinder`, `sculta_cone`, `sculta_sphere`, `sculta_torus`, `sculta_revolve`.
 All eight save unique local files (OBJ by default, binary STL on request) and return the path, byte size, XYZ extents and mesh counts. Output defaults to `build/models`. Units are chosen by the caller. Open the saved path in Studio for preview. The server can also edit local solids using the following tool.
 
+#### 装配、干涉检测与零件清单 · Static assemblies
+
+> 将底座与两个端盖装配，端盖分别贴合上下表面。检查是否互相穿透，导出装配 OBJ、爆炸图和 BOM。
+
+Call `sculta_assemble` with closed model basenames from the output folder. Replace the example names with your saved files.
+
+```json
+{
+  "parts": [
+    {"name":"base","filename":"housing.obj"},
+    {"name":"top","filename":"cap.stl","mate_to":"base","placement":"+z"},
+    {"name":"bottom","filename":"cap.stl","mate_to":"base","placement":"-z","rotate_deg":[180,0,0]}
+  ],
+  "explode_axis":"z",
+  "explode_gap":5,
+  "contact_tolerance":0.001
+}
+```
+
+- Each instance needs a unique ASCII identifier. Rotate about the origin in XYZ degrees. With `mate_to`, align bounding-box centers or place outside an earlier part’s ±X, ±Y or ±Z bounding face. Apply `offset` in world coordinates last. These are static placements, not joint constraints.
+- Pair checks use the assembled positions. Positive intersection volume reports `interference`. Touching or a gap within tolerance reports `contact`. Other pairs report `separate`. Always choose a tolerance appropriate for the mesh resolution and model units.
+- The OBJ keeps named objects in place. The CSV groups identical source filenames. Only the four-view PNG moves parts apart, ordered by center along the explosion axis. The response includes per-instance translations, preview shifts, pair classifications, overlap volumes and all three paths.
+- Limits: 2–16 instances, 100,000 triangles including repeats. Inputs stay unchanged. Interference volumes are mesh estimates, not manufacturing clearance guarantees.
+
 #### 截面测量与矢量导出 · Cross sections
 
 > 用 sculta_section 在管件 Z=0 处切片，测量扣除内孔后的净面积和内外轮廓总长，导出 DXF。
