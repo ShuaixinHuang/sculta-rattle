@@ -147,8 +147,45 @@ async def exercise(folder):
                         dict(line,path=[[0,0,0],[0,0,0]])]:
             assert (await client.call_tool("sculta_compose",dict(steps=[plate,invalid]))).isError
         print("Machining, linear arrays, engraving, embossing and ball strokes passed")
-        import base64
         from PIL import Image
+        Image.new("L",(12,8),255).save(folder/"white.png")
+        relief = await compose([dict(op="base",shape="heightmap",filename="white.png",
+                                     dimensions=[30,20,2,1])])
+        assert relief["dimensions_xyz"] == [30,20,3]
+        assert math.isclose(relief["volume"],1800)
+        Image.new("L",(8,8),0).save(folder/"black.jpg")
+        dark = await compose([dict(op="base",shape="heightmap",filename="black.jpg",
+                                   dimensions=[30,20,2,1])])
+        assert math.isclose(dark["volume"],1200)
+        for shape in ["round_box","chamfer_box"]:
+            stock = await compose([dict(op="base",shape=shape,dimensions=[60,40,6,1])])
+            assert stock["dimensions_xyz"] == [60,40,6]
+            assert 14000 < stock["volume"] < 14400
+        cylinder = dict(op="base",shape="cylinder",dimensions=[20,16])
+        for op in ["difference","union"]:
+            wrapped = await compose([cylinder,dict(op=op,shape="text",text="A8",
+                                                   dimensions=[5,1],wrap_radius=20)])
+            assert (wrapped["volume"] > 6400*area) == (op=="union")
+            report = await client.call_tool("sculta_inspect",dict(filename=Path(wrapped["path"]).name))
+            assert not report.isError and not report.structuredContent["issues"],report.content
+
+        design = dict(steps=[plate,cut("hole",[2,7])],values={"thickness":6},bindings=[
+            dict(step=0,field="dimensions",index=2,parameter="thickness"),
+            dict(step=1,field="translate",index=2,parameter="thickness",factor=0.5),
+            dict(step=1,field="dimensions",index=1,parameter="thickness",offset=1)])
+        initial = await client.call_tool("sculta_parametric",dict(design=design))
+        assert not initial.isError, initial.content
+        recipe = initial.structuredContent["recipe"]
+        original = (folder/recipe).read_bytes()
+        changed = await client.call_tool("sculta_parametric",dict(design=recipe,changes={"thickness":10}))
+        assert not changed.isError,changed.content
+        assert math.isclose(changed.structuredContent["volume"],10*(60*40-4*area))
+        assert (folder/recipe).read_bytes()==original and changed.structuredContent["recipe"]!=recipe
+        for args in [dict(design=recipe,changes={"missing":9}),dict(design="../"+recipe),
+                     dict(design=recipe,changes={"thickness":-2})]:
+            assert (await client.call_tool("sculta_parametric",args)).isError
+        print("Parameter rebuild, edge profiles, cylinder wrapping and raster relief passed")
+        import base64
         from io import BytesIO
         assert {"sculta_repair", "sculta_simplify", "sculta_render"} <= {t.name for t in tools}
 
@@ -187,6 +224,16 @@ async def exercise(folder):
         for x in (96,288):
             for y in (96,288):
                 assert image.getpixel((x,y)) != (15,34,46)
+        distant = [dict(op="base",shape="box",dimensions=[1,1,1],translate=[1e9,0,0])]
+        before = set(folder.iterdir())
+        rejected = await client.call_tool("sculta_compose",dict(steps=distant,format="stl"))
+        assert rejected.isError and "OBJ" in str(rejected.content)
+        assert set(folder.iterdir()) == before
+        assert (await compose(distant))["dimensions_xyz"] == [1,1,1]
+        bad = folder / "nonfinite.obj"
+        bad.write_text("v nan 0 0"+chr(10)+prefix+"f 1 2 3")
+        assert (await client.call_tool("sculta_inspect",dict(filename=bad.name))).isError
+        print("STL precision guard, OBJ fallback and invalid coordinates passed")
         print("Repair, volume-guarded simplification and MCP PNG feedback passed")
 
 

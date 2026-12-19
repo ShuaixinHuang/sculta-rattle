@@ -97,7 +97,9 @@ Call `sculta_compose` with these arguments. Sculta generates the primitives and 
 ]}
 ```
 
-Use a dedicated output directory containing only models the client may read. Replace flange.stl with the actual basename. Inputs must be closed, consistently outward, non-self-intersecting solids (OBJ triangles/convex quads or binary STL, ≤16 MiB). No repair or self-intersection check. Each operand is scaled, rotated in degrees around XYZ, translated, then optionally repeated around world Z. Copies form a union before the step. Up to 64 steps, 128 instances and 500,000 triangles per operand/result. Output is a new mesh without materials or feature history. Volume is in cubic model units before STL float32 conversion.
+Use a dedicated output directory containing only models the client may read. Replace flange.stl with the actual basename. Inputs must be closed, consistently outward, non-self-intersecting solids (OBJ triangles/convex quads or binary STL, ≤16 MiB). No repair or self-intersection check. Each operand is scaled, rotated in degrees around XYZ, translated, then optionally repeated around world Z. Copies form a union before the step. Up to 64 steps, 128 instances and 500,000 triangles per operand/result. Output is a new mesh without materials or feature history. Volume is in cubic model units before STL float32 conversion. MCP rejects STL exports if rounding merges vertices or collapses a triangle. Move the model closer to the origin or export OBJ.
+
+如果单精度舍入导致顶点重合或三角形退化，MCP 会拒绝导出 STL。请将模型移近原点，或使用 OBJ 保留坐标精度。
 
 #### 雕刻与机械加工 · Engraving and machining
 
@@ -115,7 +117,7 @@ Use a dedicated output directory containing only models the client may read. Rep
 }
 ```
 
-For imported models use a model base and place the tool on the actual surface. Local −Z cuts inward with `difference`. Use `union` on text or outlines for +Z relief. Rotate the tool to work on a side face. Text and outlines are planar projections, without automatic wrapping. Paths specify ball centers, so a center on the surface cuts one radius deep. Use multiples of four for slot and stroke segments.
+For imported models use a model base and place the tool on the actual surface. Local −Z cuts inward with `difference`. Use `union` on text or outlines for +Z relief. Rotate the tool to work on a side face. Text and outlines are planar by default. Use wrap_radius for cylindrical stock. Paths specify ball centers, so a center on the surface cuts one radius deep. Use multiples of four for slot and stroke segments.
 
 | shape | dimensions | 说明 · Placement |
 |---|---|---|
@@ -129,6 +131,46 @@ For imported models use a model base and place the tool on the actual surface. L
 
 `pitch` 指定每次复制的世界坐标增量，省略时使用环形阵列。中文字体推荐 Noto Sans CJK。缺字会报错。文字外形取决于本机字体。设置 `pitch` 时至少使用两个副本。
 Use an installed font covering the whole line. Linear copies advance in world XYZ by `pitch`. The server checks the combined feature for a volume change and rejects fully detached relief. Check individual copies and letter placement before fabrication.
+
+#### 参数化重建 · Parametric designs
+
+升级依赖并重启服务。把下列参数传给 `sculta_parametric`，生成圆角铭牌。修改厚度时，孔深、孔口和字面位置一起更新。每次返回新的模型路径和 `recipe` 文件名。
+
+```json
+{
+  "design": {
+    "steps": [
+      {"op":"base","shape":"round_box","dimensions":[60,40,6,1]},
+      {"op":"difference","shape":"hole","dimensions":[2,7],"translate":[-20,0,3]},
+      {"op":"difference","shape":"text","text":"A08","dimensions":[6,0.6],"translate":[0,0,3]}
+    ],
+    "values":{"thickness":6},
+    "bindings":[
+      {"step":0,"field":"dimensions","index":2,"parameter":"thickness"},
+      {"step":1,"field":"dimensions","index":1,"parameter":"thickness","offset":1},
+      {"step":1,"field":"translate","index":2,"parameter":"thickness","factor":0.5},
+      {"step":2,"field":"translate","index":2,"parameter":"thickness","factor":0.5}
+    ]
+  }
+}
+```
+
+Call again with `{"design":"design-EXAMPLE.json","changes":{"thickness":10},"format":"stl"}`, substituting the returned basename. Targets use zero-based step and component indices. Each value equals `factor × parameter + offset` (defaults 1 and 0). Bind dimensions, translate, rotate_deg, scale, pitch or wrap_radius. Recipes store references to inputs, so retain the source meshes, images and fonts. Bindings must be explicit. Imported meshes have no inferred feature history.
+
+| sculta_compose | 参数与限制 · Parameters and limits |
+|---|---|
+| `round_box`, `chamfer_box` | 全边圆角或倒角毛坯 · [width, depth, height, edge], edge below half the smallest side. Rounded stock uses multiples of four segments. |
+| `heightmap` | 图片浮雕 · [width, height, backing, relief], plus filename in the output directory. PNG/JPEG ≤16 MiB and ≤16 MP. Black or transparent gives backing only, white gives full relief. XY centered, bottom at Z=0. Long side sampled at up to segments pixels (default 64, max 256). |
+| `wrap_radius` | 圆柱刻字或图案 · Set on text/outline to match a Z-axis cylinder centered at the origin. Local X follows the circumference from −Y, local Y becomes Z. Use matching segment counts. Rotate around Z to reposition. Designs must stay within the seam and mesh budget. |
+
+Example cylinder engraving with `sculta_compose`:
+
+```json
+{"steps":[
+  {"op":"base","shape":"cylinder","dimensions":[20,16]},
+  {"op":"difference","shape":"text","text":"A8","dimensions":[5,1],"wrap_radius":20}
+]}
+```
 
 ### 大模型导入 · Large mesh viewer
 
