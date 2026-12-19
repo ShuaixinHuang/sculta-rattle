@@ -42,6 +42,20 @@ The corresponding call is `sculta_pipe` with `{"outer_radius":12,"inner_radius":
 Other tools: `sculta_box`, `sculta_frustum`, `sculta_cylinder`, `sculta_cone`, `sculta_sphere`, `sculta_torus`, `sculta_revolve`.
 All eight save unique local files (OBJ by default, binary STL on request) and return the path, byte size, XYZ extents and mesh counts. Output defaults to `build/models`. Units are chosen by the caller. Open the saved path in Studio for preview. The server can also edit local solids using the following tool.
 
+#### 模型检测与尺寸验收 · Mesh inspection
+
+> 请生成 40 × 24 × 12 的盒体，导出 STL。取返回路径中的文件名，用 sculta_inspect 按 0.01 的绝对公差检查尺寸，报告面积、体积和是否有开口。
+
+Call `sculta_inspect` with a basename in the configured output directory. For example, replace the filename below with the one returned by a generation tool.
+
+```json
+{"filename":"box-example.stl","expected_xyz":[40,24,12],"tolerance":0.01}
+```
+
+The box has surface area **3456** square units and volume **11520** cubic units. Check `solid_check_passed` and `dimensions_match` separately. Bounds use referenced vertices and deviations are measured minus expected. Omit `expected_xyz` to skip the dimension comparison. Measurements describe the tessellated mesh.
+
+The inspector reports open edges, edges shared by more than two triangles, inconsistent winding and zero-area triangles. A failed solid check returns null volume. OBJ connectivity uses vertex indices and binary STL uses exact coordinate matches. These checks do not certify printability or rule out self-intersections. Read-only, up to 16 MiB and 500,000 triangles, with the same input formats as solid editing.
+
 #### 组合建模与编辑 · AI solid editing
 
 更新依赖后重启 MCP 服务。示例提示词「制作外径 80、厚 8 的法兰，凸台直径 36、高出 11，中心通孔直径 16，在直径 60 的分度圆上均布六个直径 6 的通孔，保存 STL。」

@@ -29,6 +29,13 @@ async def exercise(folder):
         await client.initialize()
         tools = (await client.list_tools()).tools
         assert {"sculta_"+k for k in CASES} <= {tool.name for tool in tools}
+        assert "sculta_inspect" in {tool.name for tool in tools}
+
+        async def inspect(name, **kwargs):
+            reply = await client.call_tool("sculta_inspect", dict(filename=name, **kwargs))
+            assert not reply.isError, reply.content
+            return reply.structuredContent
+
         seen = set()
         for key, args in CASES.items():
             for fmt in ["obj", "stl"]:
@@ -42,6 +49,12 @@ async def exercise(folder):
                 assert len(data) == meta["bytes"]
                 if key == "box":
                     assert meta["dimensions_xyz"] == [40,24,12]
+                    report = await inspect(path.name, expected_xyz=[40,24,12])
+                    assert report["solid_check_passed"] and report["dimensions_match"]
+                    assert math.isclose(report["volume"], 11520)
+                    assert math.isclose(report["surface_area"], 3456)
+                    off = await inspect(path.name, expected_xyz=[40,24,12.25], tolerance=0.1)
+                    assert not off["dimensions_match"] and off["deviation_xyz"] == [0,0,-0.25]
                 if fmt == "obj":
                     assert data.startswith(b"v ") and data.count(b"\nf ") == meta["faces"]
                 else:
@@ -78,7 +91,25 @@ async def exercise(folder):
         scaled = await compose([dict(base,filename=Path(clipped["path"]).name,
                                      scale=[1,1,2],rotate_deg=[90,0,0])])
         assert math.isclose(scaled["volume"],clipped["volume"]*2,rel_tol=1e-5)
+        report = await inspect(source.name)
+        assert math.isclose(report["volume"], meta["volume"], rel_tol=1e-8)
         assert source.read_bytes()==original
+
+        sample = folder / "sample.obj"
+        prefix = "v 0 0 0\nv 1 0 0\nv 0 1 0\nv 0 0 1\nv 99 99 99\n"
+        for faces, key, expected_count in [
+            ("f 1 2 3", "boundary_edges", 3),
+            ("f 1 2 3\nf 1 2 4", "winding_conflicts", 1),
+            ("f 1 2 3\nf 1 2 4\nf 2 1 3", "nonmanifold_edges", 1),
+            ("f 1 1 3", "degenerate_triangles", 1),
+        ]:
+            sample.write_text(prefix + faces)
+            check = await inspect(sample.name)
+            assert check[key] == expected_count and check["volume"] is None
+            assert check["unused_vertices"] >= 1 and max(check["dimensions_xyz"]) == 1
+        for name in ["../sample.obj", "model.txt"]:
+            assert (await client.call_tool("sculta_inspect", dict(filename=name))).isError
+        print("Mesh inspection, dimension tolerances and damaged mesh diagnostics passed")
         count = len(list(folder.iterdir()))
         for bad_steps in [[dict(base,filename="../bad.obj")], [flange[1]],
                           [flange[0],dict(flange[0],op="difference")]]:

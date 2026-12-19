@@ -209,6 +209,95 @@ def read_model(name):
     return vertices, faces
 
 
+class Inspection(BaseModel):
+    filename: str
+    dimensions_xyz: list[float]
+    bounds_min: list[float]
+    bounds_max: list[float]
+    vertices: int
+    unused_vertices: int
+    triangles: int
+    surface_area: float
+    volume: float | None
+    boundary_edges: int
+    nonmanifold_edges: int
+    winding_conflicts: int
+    degenerate_triangles: int
+    solid_check_passed: bool
+    deviation_xyz: list[float] | None
+    dimensions_match: bool | None
+    issues: list[str]
+
+
+def edge_counts(triangles, vertex_count):
+    # Encode undirected edges in one integer each. Sum the direction signs
+    # for each unique edge to detect neighbors traversing it the same way.
+    a = triangles.reshape(-1)
+    b = triangles[:, [1, 2, 0]].reshape(-1)
+    keys = np.minimum(a, b) * vertex_count + np.maximum(a, b)
+    order = keys.argsort()
+    keys = keys[order]
+    start = np.r_[0, np.flatnonzero(keys[1:] != keys[:-1]) + 1]
+    counts = np.diff(np.r_[start, len(keys)])
+    balance = np.add.reduceat(np.where(a < b, 1, -1)[order], start)
+    return (int(np.count_nonzero(counts == 1)),
+            int(np.count_nonzero(counts > 2)),
+            int(np.count_nonzero((counts == 2) & (balance != 0))))
+
+
+@server.tool()
+def sculta_inspect(filename: str, expected_xyz: tuple[float, float, float] | None = None,
+                   tolerance: Annotated[float, Field(ge=0, allow_inf_nan=False)] = 1e-6) -> Inspection:
+    """Read an OBJ or binary STL basename in the output directory without changing it.
+    Measure the mesh and check edge incidence, orientation and optional XYZ extents.
+    Tolerance is absolute in model units. Null volume means the solid check failed.
+    """
+    if expected_xyz is not None and not all(math.isfinite(x) and x >= 0 for x in expected_xyz):
+        raise ValueError("Expected dimensions must be finite and nonnegative")
+    vertices, faces = read_model(filename)
+    if not faces or sum(len(f)-2 for f in faces) > 500000:
+        raise ValueError("Expected 1 to 500000 triangles")
+    points = np.asarray(vertices, dtype=np.float64)
+    if not np.isfinite(points).all() or np.max(np.abs(points)) > 1e15:
+        raise ValueError("Expected finite coordinates within +/- 1e15")
+    tri = np.asarray([(f[0], f[i], f[i+1]) for f in faces for i in range(1, len(f)-1)],
+                     dtype=np.int64)
+    used = np.unique(tri)
+    lo, hi = points[used].min(axis=0), points[used].max(axis=0)
+    size = hi - lo
+    delta = None if expected_xyz is None else size - expected_xyz
+    boundary, nonmanifold, winding = edge_counts(tri, len(points))
+    area = 0.0
+    degenerate = 0
+    for start in range(0, len(tri), 32768):
+        chunk = tri[start:start+32768]
+        a, b, c = (points[chunk[:, i]] for i in range(3))
+        lengths = np.linalg.norm(np.cross(b-a, c-a), axis=1)
+        degenerate += int(np.count_nonzero(lengths == 0))
+        area += float(lengths.sum()) / 2
+    issues = [name for name, count in (
+        ("boundary_edges", boundary), ("nonmanifold_edges", nonmanifold),
+        ("winding_conflicts", winding), ("degenerate_triangles", degenerate)) if count]
+    volume = None
+    if not issues:
+        solid = md.Manifold(md.Mesh64(points, tri.astype(np.uint64)))
+        try:
+            check_solid(solid)
+        except ValueError:
+            issues.append("invalid_solid_or_nonpositive_volume")
+        else:
+            volume = solid.volume()
+    return Inspection(
+        filename=filename, dimensions_xyz=size.tolist(), bounds_min=lo.tolist(),
+        bounds_max=hi.tolist(), vertices=len(points), unused_vertices=len(points)-len(used),
+        triangles=len(tri), surface_area=area, volume=volume, boundary_edges=boundary,
+        nonmanifold_edges=nonmanifold, winding_conflicts=winding,
+        degenerate_triangles=degenerate, solid_check_passed=volume is not None,
+        deviation_xyz=None if delta is None else delta.tolist(),
+        dimensions_match=None if delta is None else bool(np.all(np.abs(delta) <= tolerance)),
+        issues=issues)
+
+
 CUTTERS = {"hole": 2, "counterbore": 4, "countersink": 4, "slot": 3}
 
 
