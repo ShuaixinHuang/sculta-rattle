@@ -328,6 +328,45 @@ async def exercise(folder):
             assert (await client.call_tool("sculta_assemble",dict(parts=items))).isError
         assert set(folder.iterdir()) == before
         print("Assembly contact, clearance, interference, OBJ, BOM and exploded views passed")
+        mechanical_cases = [
+            ("gear", dict(teeth=24,module=2,width=8,bore=10)),
+            ("fastener", dict(kind="bolt",diameter=8,length=30,outer=13)),
+            ("fastener", dict(kind="nut",diameter=8,length=6,outer=13)),
+            ("fastener", dict(kind="washer",diameter=8.4,length=1.6,outer=16,format="stl")),
+            ("flange", dict(outer=80,bore=20,thickness=8,bolt_circle=60,hole_diameter=6,holes=6)),
+            ("coupling", dict(outer=24,length=35,bore_a=10,bore_b=12)),
+            ("spring", dict(mean_diameter=20,wire=2,pitch=5,turns=6)),
+            ("bearing", dict(outer=32,bore=12,width=10,balls=8)),
+        ]
+        for tool, kwargs in mechanical_cases:
+            print("Testing", tool, kwargs.get("kind",""), flush=True)
+            result = (await invoke(tool, **kwargs)).structuredContent
+            name = Path(result["path"]).name
+            check = await inspect(name)
+            assert check["solid_check_passed"] and check["volume"] > 0
+            if tool == "gear":
+                assert result["pitch_diameter"] == 48 and result["outside_diameter"] == 52
+                assert math.isclose(check["dimensions_xyz"][0],52,abs_tol=1e-6)
+            if tool == "flange":
+                cut = (await invoke("section", filename=name, offset=0)).structuredContent
+                assert cut["contours"] == 8 and len(result["hole_centers"]) == 6
+            if tool == "spring":
+                assert math.isclose(check["dimensions_xyz"][2],32)
+        gearset = (await invoke("planetary",module=1,width=6,sun_bore=5,planet_bore=4)).structuredContent
+        assert gearset["ring_teeth"] == 60 and gearset["nominal_ratio"] == 3.5
+        assert len(gearset["models"]) == 3 and len(gearset["parts"]) == 5
+        assembly = (await invoke("assemble",parts=gearset["parts"])).structuredContent
+        assert assembly["interferences"] == 0, assembly["pairs"]
+        before = set(folder.iterdir())
+        for tool, kwargs in [
+            ("planetary",dict(module=1,width=4,planets=5)),
+            ("gear",dict(teeth=24,module=1,width=2,bore=22)),
+            ("spring",dict(mean_diameter=8,wire=2,pitch=1,turns=2)),
+            ("flange",dict(outer=30,bore=10,thickness=4,bolt_circle=28,hole_diameter=5,holes=6)),
+        ]:
+            assert (await client.call_tool("sculta_"+tool,kwargs)).isError
+        assert set(folder.iterdir()) == before
+        print("Mechanical parts, flange contours and planetary assembly passed")
 
 
 if __name__ == "__main__":

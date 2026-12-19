@@ -42,6 +42,26 @@ The corresponding call is `sculta_pipe` with `{"outer_radius":12,"inner_radius":
 Other tools: `sculta_box`, `sculta_frustum`, `sculta_cylinder`, `sculta_cone`, `sculta_sphere`, `sculta_torus`, `sculta_revolve`.
 All eight save unique local files (OBJ by default, binary STL on request) and return the path, byte size, XYZ extents and mesh counts. Output defaults to `build/models`. Units are chosen by the caller. Open the saved path in Studio for preview. The server can also edit local solids using the following tool.
 
+#### 参数化机械零件 · Mechanical parts
+
+> 生成模数 1、齿宽 6 的行星齿轮组。太阳轮 24 齿，行星轮 18 齿，共 3 个。把返回的 parts 交给 sculta_assemble，检查静态干涉并输出爆炸图和零件清单。
+
+Each tool accepts `format` (OBJ by default, or STL). Use one length unit throughout. All bores are diameters. These are reference meshes for layout and fit studies. No manufacturing tolerances, strength ratings or standards compliance are implied.
+
+| Tool | Example inputs |
+| --- | --- |
+| `sculta_gear` | `{"teeth":24,"module":2,"width":8,"bore":10}` |
+| `sculta_planetary` | `{"module":1,"width":6,"sun_teeth":24,"planet_teeth":18,"planets":3}` |
+| `sculta_fastener` | `{"kind":"bolt","diameter":8,"length":30,"outer":13}` |
+| `sculta_flange` | `{"outer":80,"bore":20,"thickness":8,"bolt_circle":60,"hole_diameter":6,"holes":6}` |
+| `sculta_coupling` | `{"outer":24,"length":35,"bore_a":10,"bore_b":12}` |
+| `sculta_spring` | `{"mean_diameter":20,"wire":2,"pitch":5,"turns":6}` |
+| `sculta_bearing` | `{"outer":32,"bore":12,"width":10,"balls":8}` |
+
+- The 20° spur gear uses sampled involute flanks and simplified roots. Planetary output includes sun, planet and ring files. Pass the returned `parts` directly to `sculta_assemble`. The example gives a 60-tooth ring and a nominal 3.5:1 ratio with fixed ring, sun input and carrier output. No carrier, shafts or motion simulation are included. A static check cannot establish clearance throughout rotation.
+- Fastener kinds are `bolt`, `nut` and `washer`. Specify shank diameter and length for bolts or through-hole diameter and thickness for nuts and washers. Outer is hex width across flats or washer diameter. Bolt head height is 0.65 times shank diameter. Threads are omitted.
+- The bearing uses separate balls and straight rings without a cage or grooves. The spring has open coils and flat section caps. Flanges return hole centers for placing fasteners.
+
 #### 装配、干涉检测与零件清单 · Static assemblies
 
 > 将底座与两个端盖装配，端盖分别贴合上下表面。检查是否互相穿透，导出装配 OBJ、爆炸图和 BOM。
