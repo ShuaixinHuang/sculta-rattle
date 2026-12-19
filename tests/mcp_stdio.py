@@ -235,6 +235,32 @@ async def exercise(folder):
         assert (await client.call_tool("sculta_inspect",dict(filename=bad.name))).isError
         print("STL precision guard, OBJ fallback and invalid coordinates passed")
         print("Repair, volume-guarded simplification and MCP PNG feedback passed")
+        # One MCP session with simultaneous inspection requests, including
+        # a failed request, must not mix results or leave files behind.
+        quad = folder/"negative.obj"
+        quad.write_text("v 0 0 0\nv 2 0 0\nv 2 3 0\nv 0 3 0\nf -4/1 -3/2 -2/3 -1/4 # quad\n")
+        signed = folder/"signed.stl"
+        signed.write_bytes(bytes(80)+struct.pack("<I",2)+
+            struct.pack("<12fH",0,0,1,0,0,0,2,0,0,2,3,0,0)+
+            struct.pack("<12fH",0,0,1,-0.,0,0,2,3,-0.,0,3,0,0))
+        invalid = folder/"truncated.stl"
+        invalid.write_bytes(signed.read_bytes()[:-1])
+        before = set(folder.iterdir())
+        reports = await asyncio.gather(*(client.call_tool("sculta_inspect",dict(filename=f.name))
+                                        for f in (quad,signed,invalid,source)*2))
+        for i,reply in enumerate(reports):
+            if i%4 == 2:
+                assert reply.isError
+            else:
+                assert not reply.isError, reply.content
+                info = reply.structuredContent
+                if i%4 == 3:
+                    assert info["solid_check_passed"]
+                else:
+                    assert (info["vertices"], info["triangles"], info["surface_area"]) == (4,2,6)
+                    assert info["boundary_edges"] == 4 and info["winding_conflicts"] == 0
+        assert before == set(folder.iterdir())
+        print("Concurrent requests, signed zero, negative indices and truncated input passed")
 
 
 if __name__ == "__main__":
