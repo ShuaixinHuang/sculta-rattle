@@ -3,6 +3,7 @@ rigs = {}
 from frames import bastion, pulse
 import numpy as np
 from pathlib import Path
+Path("build").mkdir(exist_ok=True)
 from math import sin, cos
 
 def mesh(name):

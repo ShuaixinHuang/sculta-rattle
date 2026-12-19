@@ -9,6 +9,11 @@
   <a href="#films">宣传片 · Films</a>　/　<a href="#build-and-run">快速开始 · Quick start</a>　/　<a href="#box-benchmarks">性能 · Benchmarks</a>　/　<a href="#gallery">模型 · Gallery</a>　/　<a href="#migration">迁移 · Migration</a>
 </p>
 
+### [下载离线建模工具 · Download Sculta Studio ↓](https://github.com/ShuaixinHuang/sculta-rattle/raw/refs/heads/main/downloads/Sculta-Studio.zip)
+
+解压后用电脑浏览器打开 **index.html**。修改长方体或棱台尺寸，拖动旋转，点击「下载 OBJ」。另有 9 个固定姿态可预览，配套材质在 `models/`。  
+Extract and open **index.html** in a desktop browser. Edit a box or frustum, drag to orbit and download OBJ. Explore nine fixed poses with companion materials in `models/`.
+
 | **28.1×** | **−14.9%** | **10/10** |
 | :---: | :---: | :---: |
 | 盒体生成吞吐量<br>Box throughput | OBJ 批量导出耗时<br>Batch export time | 输出逐字节一致<br>Byte-identical runs |
@@ -28,6 +33,11 @@
 <a name="build-and-run"></a>
 
 ## 快速开始 · Quick start
+
+**离线版 · Offline**　源码中的 `studio/index.html` 用 JavaScript 独立生成两种基础几何体。安装 Python 3 和 NumPy 后运行 `make studio`，生成含机械模型的 `build/Sculta-Studio.zip`。  
+The standalone JavaScript page supports two primitives. Run `make studio` with GNU Make, Bash, Python 3 and NumPy to bundle the mechanical models. For browser tests install Python Playwright and Chromium, then run `make studio-test`.
+
+**命令行 · CLI**
 
 安装 GNU Make、Bash、rustc 和 Python 3 后，运行以下命令生成一个长方体和一个矩形棱台。  
 With GNU Make, Bash, rustc and Python 3 installed, generate a box and a rectangular frustum.
@@ -64,7 +74,12 @@ The base lies at −height/2 and the top at +height/2. Each rectangle is centere
 
 | 每轮任务 · Workload | Sculta | Sculta Rattle | 结果 · Result |
 | :--- | ---: | ---: | ---: |
-| 50 万个盒体 · 500k boxes | 200.33 ms | 7.13 ms | **28.1×** throughput |
+| 50 万个盒体 · 500k boxes | 200.33 ms | 7.13 ms ### [下载离线建模工具 · Download Sculta Studio ↓](https://github.com/ShuaixinHuang/sculta-rattle/raw/refs/heads/main/downloads/Sculta-Studio.zip)
+
+解压后用电脑浏览器打开 **index.html**。修改长方体或棱台尺寸，拖动旋转，点击「下载 OBJ」。另有 9 个固定姿态可预览，配套材质在 `models/`。  
+Extract and open **index.html** in a desktop browser. Edit a box or frustum, drag to orbit and download OBJ. Explore nine fixed poses with companion materials in `models/`.
+
+| **28.1×** throughput |
 | 内存格式化 · Format 30k records | 91.38 ms | 77.25 ms | **−15.5%** |
 | OBJ 写盘 · Export 30k records | 91.92 ms | 78.20 ms | **−14.9%** |
 | OBJ 文件大小 · File size | 7,986,056 B | 7,986,056 B | **0 B** |

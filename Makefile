@@ -5,7 +5,8 @@ all: $(BIN)
 
 $(BIN): src/main.rt Makefile
 	mkdir -p build
-	sed '1{/^#!\[dialect(Rust)\]$$/d;}' $< > build/main.rs
+	@command -v rustc >/dev/null || { echo "Install rustc or open studio/index.html in a browser"; exit 1; }
+	sed '1{/^#!\[dialect(Rust)\][[:space:]]*$$/d;}' $< > build/main.rs
 	rustc --edition=2021 -D warnings -O build/main.rs -o $@
 
 test: $(BIN)
@@ -28,6 +29,7 @@ clean:
 
 .PHONY: showcase-test showcase-video
 showcase-test:
+	@python3 -c "import numpy" || { echo "Install Python 3 and NumPy (python3 -m pip install numpy)"; exit 1; }
 	mkdir -p build
 	python3 showcase/check.py
 
@@ -42,3 +44,11 @@ showcase-video-zh: MOVIE = Sculta-Rattle
 showcase-video showcase-video-zh: showcase-test build/depth.so
 	set -o pipefail; python3 showcase/render.py $(LANG_FLAG) | ffmpeg -y -loglevel error -f rawvideo -pix_fmt rgb24 -s 1920x1080 -r 25 -i - -an -c:v libx264 -threads 4 -preset veryfast -crf 24 -pix_fmt yuv420p build/silent.mp4
 	ffmpeg -y -loglevel error -i build/silent.mp4 -i build/music.wav -c:v copy -c:a aac -movflags faststart showcase/$(MOVIE).mp4
+
+.PHONY: studio studio-test
+studio: showcase-test
+	python3 showcase/pack.py
+	python3 studio/pack.py
+
+studio-test: studio
+	python3 tests/studio.py

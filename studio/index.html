@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sculta Rattle · Studio</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark;--mint:#7df4d0;--edge:#2a3944;--muted:#a4bac8}
+body{margin:0;background:#091018;color:#edf5f7;font:15px/1.5 system-ui,sans-serif}
+main{max-width:1320px;margin:auto;padding:0 4vw 24px}
+header,.row,nav,footer{display:flex;align-items:center;justify-content:space-between;gap:12px}
+header{height:86px}strong{font-size:23px;letter-spacing:-1px}b{color:var(--mint)}
+button,select,input{font:inherit;color:inherit;background:#101c27;border:1px solid var(--edge);padding:10px 14px;border-radius:9px;min-width:0}
+button,select{cursor:pointer}button:hover{border-color:var(--mint)}button:disabled{opacity:.4;cursor:default}
+:focus-visible{outline:2px solid var(--mint);outline-offset:2px}
+article{display:grid;grid-template-columns:minmax(0,1fr) 322px;border:1px solid var(--edge);border-radius:18px;overflow:hidden}
+section{position:relative;min-height:570px;overflow:hidden;background:radial-gradient(ellipse at 52% 47%,#183746,#0a1520 74%)}
+section:before{content:'';position:absolute;inset:0;background-image:radial-gradient(#98cdde38 1px,transparent 1px);background-size:22px 22px}
+canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:grab}
+canvas:active{cursor:grabbing}nav,footer{position:absolute;left:22px;right:22px;flex-wrap:wrap}nav{top:20px}footer{bottom:22px;pointer-events:none}
+aside{background:#101a24;padding:24px;border-left:1px solid var(--edge)}
+h2{margin:0 0 20px;font-size:20px}small,footer,p,label{color:var(--muted);font-size:13px}
+small{letter-spacing:1px;font:13px monospace}
+#fields{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin:20px 0}
+input,select,#save{width:100%;margin-top:6px}
+input{font:16px monospace;color:white}
+#save{color:#091b1e;background:var(--mint);font-weight:700;padding:13px}
+#err{color:#ffb095;margin:10px 0;font-size:14px}
+#stats{font:14px monospace;color:var(--mint);padding:16px 0;border-top:1px solid var(--edge)}
+#reset{border:none;color:var(--mint);padding:0;background:none}
+#name{color:#f1ca82;letter-spacing:1.4px;font:14px monospace}
+@media(max-width:760px){article{grid-template-columns:1fr}section{min-height:340px;height:46vh}aside{border:none;padding:18px}header{height:66px}strong{font-size:19px}nav,footer{left:13px;right:13px}footer{bottom:12px}nav{top:12px}#fields{gap:9px;margin:14px 0}button{padding:8px}h2{margin:0}}
+</style>
+<main>
+<header><strong><b>◇</b> Sculta <b>Rattle</b></strong><button id="lang">English</button></header>
+<article>
+<section>
+<canvas id="scene" width="900" height="640" tabindex="0" aria-label="3D"></canvas>
+<nav><span id="name"></span><div><button id="wire"></button> <button id="home"></button></div></nav>
+<footer><span id="hint"></span><small>Z ↑</small></footer>
+</section>
+<aside>
+<div class="row"><h2 id="title"></h2><button id="reset"></button></div>
+<select id="model" aria-label="Model"></select>
+<div id="fields"></div>
+<div id="err" role="alert"></div>
+<div id="stats"></div>
+<button id="save"></button>
+<p id="note"></p>
+</aside>
+</article>
+<p id="help"></p>
+</main>
+<script>
+'use strict';
+const $=id=>document.getElementById(id);
+const samples={}; // Replaced by pack.py with the nine locally generated OBJ files.
+const defaults={box:[40,24,12],frustum:[40,30,16,10,20]};
+const faces=[[5,6,7,8],[1,4,3,2],[1,2,6,5],[3,4,8,7],[4,1,5,8],[2,3,7,6]];
+const groups=['top','bottom','front','back','left','right'];
+let en=false, kind='frustum', yaw=-.58, pitch=.46, zoom=1, wire=false;
+let obj='', points=[], polys=[], colors=[], dims={};
+const text=(zh,eng)=>en?eng:zh;
+const canvas=$('scene'), ctx=canvas.getContext('2d');
+function solid(values){
+  const [w,d,u,v,h]=values.length===3?[...values.slice(0,2),...values]:values;
+  const ring=(x,y,z)=>[[-x,-y,z],[x,-y,z],[x,y,z],[-x,y,z]].map(a=>a.map(n=>n/2));
+  const vertices=ring(w,d,-h).concat(ring(u,v,h));
+  return vertices.map(p=>'v '+p.join(' ')+'\n').join('')+
+    faces.map((f,i)=>'g '+groups[i]+'\nf '+f.join(' ')+'\n').join('');
+}
+function parse(source){
+  points=[];polys=[];colors=[];
+  let material=2;
+  for(const line of source.split('\n')){
+    const [tag,...a]=line.split(' ');
+    if(tag==='usemtl') material=Number(a[0].slice(1));
+    if(tag==='v') points.push(a.map(Number));
+    if(tag==='f'){polys.push(a.map(n=>Number(n)-1));colors.push(material)}
+  }
+  const center=[0,1,2].map(i=>{
+    const values=points.map(p=>p[i]);return (Math.min(...values)+Math.max(...values))/2;
+  });
+  points=points.map(p=>p.map((n,i)=>n-center[i]));
+  const radius=Math.max(...points.map(p=>Math.hypot(...p)));
+  points=points.map(p=>p.map(n=>n/radius));
+}
+function draw(){
+  const w=canvas.width,h=canvas.height;
+  ctx.clearRect(0,0,w,h);
+  const scale=Math.min(w,h)*.378*zoom;
+  const a=Math.cos(yaw),b=Math.sin(yaw),c=Math.cos(pitch),d=Math.sin(pitch);
+  const projected=points.map(([x,y,z])=>{
+    const t=x*b+y*a;
+    return [w/2+scale*(x*a-y*b),h/2-scale*(z*c+t*d),t*c-z*d];
+  });
+  const queue=[];
+  polys.forEach((face,i)=>{
+    const v=face.map(j=>projected[j]),[p,q,r]=v;
+    const area=(q[0]-p[0])*(r[1]-p[1])-(q[1]-p[1])*(r[0]-p[0]);
+    if(area<0||wire)queue.push([v.reduce((s,t)=>s+t[2],0),v,i,area]);
+  });
+  queue.sort((a,b)=>b[0]-a[0]);
+  for(const [,v,i,area] of queue){
+    ctx.beginPath();for(const p of v)ctx.lineTo(p[0],p[1]);ctx.closePath();
+    const tone=[.98,.4,.63,.51,.48,.78][i%6];
+    if(!wire){
+      const rgb=([[64,86,109],[204,225,240],[70,224,189],[255,189,91]][colors[i]]||[70,224,189]);
+      ctx.fillStyle='rgb('+rgb.map(n=>Math.round(n*tone)).join(',')+')';ctx.fill();
+    }
+    ctx.strokeStyle=wire?(area<0?'#98ffe7':'#38828a66'):(polys.length>6?'#0a1c294d':'#c4fff1');
+    ctx.lineWidth=polys.length>6 ? .8 : 2;ctx.stroke();
+  }
+}
+function update(){
+  const inputs=[...$('fields').querySelectorAll('input')];
+  const values=inputs.map(x=>x.valueAsNumber);
+  const valid=values.every(n=>Number.isFinite(n)&&n>1e-9&&n<=1e12);
+  $('err').textContent=valid?'':text('尺寸须大于 10⁻⁹ 且不超过 10¹²','Enter dimensions above 1e-9 and up to 1e12.');
+  $('save').disabled=!valid;
+  obj=valid?(samples[kind]||solid(values)):'';
+  if(valid){parse(obj);dims[kind]=inputs.map(x=>x.value)}
+  else{points=[];polys=[]}
+  $('stats').textContent=valid?points.length+text(' 顶点 · ',' vertices · ')+polys.length+text(' 个面',' faces'):'—';
+  draw();
+}
+function render(){
+  const basic=!!defaults[kind];
+  $('lang').textContent=text('English','中文');
+  document.documentElement.lang=text('zh-CN','en');
+  $('title').textContent=text('模型工作台','Model studio');
+  $('wire').textContent=wire?text('实体','Solid'):text('线框','Wireframe');
+  $('home').textContent=text('视角复位','Fit view');
+  $('hint').textContent=text('拖动旋转 · 滚轮缩放','Drag to orbit · Scroll to zoom');
+  $('reset').textContent=text('重置尺寸','Reset size');$('reset').hidden=!basic;
+  $('name').textContent=kind.toUpperCase();
+  $('save').textContent=text('下载 OBJ','Download OBJ')+' ↓';
+  $('note').textContent=basic?text('按输入单位导出，Z 轴向上。','Exports in your input units, Z up.'):
+    text('固定姿态。完整材质请使用压缩包中的 models 文件夹。','Fixed pose. Use the models folder in the ZIP for materials.');
+  $('help').textContent=text('离线运行 · 方向键旋转，+ / − 缩放。旋转预览不会改变导出坐标。','Offline · Arrow keys rotate, + / − zoom. View changes leave exported coordinates intact.');
+  const names={box:text('长方体','Box'),frustum:text('矩形棱台','Frustum')};
+  $('model').replaceChildren(...Object.keys({...names,...samples}).map(k=>new Option(names[k]||k,k)));
+  $('model').value=kind;
+  $('fields').replaceChildren();
+  if(basic){
+    const labels=kind==='box'?text(['宽','深','高'],['Width','Depth','Height']):
+      text(['底宽','底深','顶宽','顶深','高'],['Base width','Base depth','Top width','Top depth','Height']);
+    labels.forEach((name,i)=>{
+      const label=document.createElement('label'),input=document.createElement('input');
+      label.textContent=name;input.type='number';input.step='any';input.required=true;
+      input.value=(dims[kind]||defaults[kind])[i];input.oninput=update;
+      label.append(input);$('fields').append(label);
+    });
+  }
+  update();
+}
+function home(){yaw=-.58;pitch=.46;zoom=1;draw()}
+$('home').onclick=home;
+$('reset').onclick=()=>{delete dims[kind];render()};
+$('model').onchange=e=>{kind=e.target.value;home();render()};
+$('lang').onclick=()=>{en=!en;render()};
+$('wire').onclick=()=>{wire=!wire;$('wire').textContent=wire?text('实体','Solid'):text('线框','Wireframe');draw()};
+$('save').onclick=()=>{
+  if(!obj)return;
+  const url=URL.createObjectURL(new Blob([obj.replace(/^(?:mtllib|usemtl) .*\n/gm,'')],{type:'text/plain'}));
+  const link=document.createElement('a');link.href=url;link.download=kind+'.obj';link.click();
+  setTimeout(()=>URL.revokeObjectURL(url),30000);
+};
+let last;
+canvas.onpointerdown=e=>{canvas.setPointerCapture(e.pointerId);last=[e.clientX,e.clientY]};
+canvas.onlostpointercapture=()=>last=null;
+function orbit(x,y,z){
+  yaw+=x;pitch=Math.min(1.54,Math.max(-1.54,pitch+y));zoom=Math.max(.24,Math.min(6,zoom*z));draw();
+}
+canvas.onpointermove=e=>{
+  if(!last||!canvas.hasPointerCapture(e.pointerId))return;
+  orbit((e.clientX-last[0])*.009,(e.clientY-last[1])*.009,1);last=[e.clientX,e.clientY];
+};
+canvas.onwheel=e=>{e.preventDefault();orbit(0,0,e.deltaY>0 ? .9 : 1.1)};
+canvas.onkeydown=e=>{
+  const keys={ArrowLeft:[-.1,0,1],ArrowRight:[.1,0,1],ArrowUp:[0,.1,1],ArrowDown:[0,-.1,1],'+':[0,0,1.1],'-':[0,0,.9]};
+  if(keys[e.key]){e.preventDefault();orbit(...keys[e.key])}
+};
+new ResizeObserver(()=>{
+  const factor=Math.min(devicePixelRatio,2);
+  canvas.width=canvas.clientWidth*factor;canvas.height=canvas.clientHeight*factor;draw();
+}).observe(canvas);
+render();
+</script>
+</html>
