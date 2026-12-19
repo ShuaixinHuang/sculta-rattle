@@ -6,6 +6,8 @@ import base64
 import json
 from mcp.types import CallToolResult, TextContent, ImageContent
 from mesh_ops import arrays, render_views, repair_mesh, simplify_mesh
+from section_export import section_bytes
+from assembly import Axis, Instance, place, check_pairs, layout, export_geometry, bill
 import argparse
 from array import array
 from itertools import product
@@ -728,6 +730,45 @@ def sculta_parametric(design: Recipe | str, changes: dict[str,Z] | None = None,
     return Rebuilt(**model.model_dump(),recipe=Path(recipe).name,values=design.values)
 
 
+class SectionResult(BaseModel):
+    path: str
+    format: Literal["svg", "dxf"]
+    axis: str
+    offset: float
+    plane_axes: str
+    dimensions_uv: list[float]
+    contours: int
+    area: float
+    perimeter: float
+
+
+@server.tool()
+def sculta_section(filename: str, axis: Literal["x", "y", "z"] = "z",
+                   offset: Annotated[float, Field(allow_inf_nan=False)] = 0,
+                   format: Literal["svg", "dxf"] = "svg") -> SectionResult:
+    """Slice a closed OBJ or binary STL at an absolute axis coordinate in model units.
+    Use an output-directory basename. Returns net area and perimeter including holes.
+    X, Y, Z slices use YZ, ZX, XY coordinates respectively. Choose an interior plane.
+    """
+    points, faces = analysis_mesh(filename)
+    order = {"x": (1, 2, 0), "y": (2, 0, 1), "z": (0, 1, 2)}[axis]
+    # Cyclic permutations preserve winding and align the desired normal with +Z.
+    solid = validate_mesh(points[:, order], faces)
+    bounds = solid.bounding_box()
+    if not bounds[2] < offset < bounds[5]:
+        raise ValueError(f"Choose an offset strictly between {bounds[2]} and {bounds[5]}")
+    section = solid.slice(offset)
+    area = section.area()
+    loops = [np.asarray(loop, dtype=np.float64) for loop in section.to_polygons()]
+    if not loops or not math.isfinite(area) or area <= 0:
+        raise ValueError("Plane misses the solid. Choose a different offset.")
+    dims, perimeter, data = section_bytes(loops, format)
+    path = write_output("section-"+axis, format, data)
+    return SectionResult(path=path, format=format, axis=axis, offset=offset,
+                         plane_axes="".join("xyz"[i] for i in order[:2]),
+                         dimensions_uv=dims, contours=len(loops), area=area, perimeter=perimeter)
+
+
 class ProcessResult(ModelResult):
     original_triangles: int
     added_patch_triangles: int
@@ -815,6 +856,49 @@ def sculta_render(filename: str, view_size: Annotated[int, Field(ge=128, le=768)
         TextContent(type="text", text=image_path),
         ImageContent(type="image", mimeType="image/png", data=base64.b64encode(data).decode("ascii")),
     ] + ([TextContent(type="text", text=json.dumps(report))] if report else []))
+
+
+@server.tool()
+def sculta_assemble(parts: Annotated[list[Instance], Field(min_length=2, max_length=16)],
+                    explode_axis: Axis = "z",
+                    explode_gap: Annotated[float, Field(gt=0, le=1e12, allow_inf_nan=False)] = 5,
+                    contact_tolerance: Annotated[float, Field(ge=0, le=1e6, allow_inf_nan=False)] = 1e-6
+                    ) -> CallToolResult:
+    """Place named OBJ or binary STL solids from the output folder and check each pair.
+    Rotate in degrees, center on an earlier mate_to or align outside its bounding face
+    (+x, -x, +y, -y, +z, -z), then offset in world units. Without mate_to keep
+    the rotated origin. Return a grouped OBJ, CSV bill of materials and exploded PNG.
+    Contact includes gaps within tolerance. Positive intersection volume takes priority.
+    Limit 100000 triangles including repeats. No moving joints or Boolean union.
+    """
+    placed = place(parts, lambda name: validate_mesh(*analysis_mesh(name)))
+    pairs = check_pairs(placed, contact_tolerance)
+    shifts = layout(placed, explode_axis, explode_gap)
+    obj, points, triangles = export_geometry(placed, shifts)
+    png = render_views(points, triangles, 320)
+    payload = {
+        "instances": [dict(name=name, filename=value["item"].filename,
+                           rotate_deg=value["item"].rotate_deg, translation=value["translation"],
+                           bounds=value["bounds"].tolist(), exploded_shift=shifts[name].tolist())
+                      for name, value in placed.items()],
+        "pairs": pairs,
+        "contact_tolerance": contact_tolerance,
+        "interferences": sum(pair["status"] == "interference" for pair in pairs),
+    }
+    paths = {}
+    try:
+        for key, ext, data in [("assembly", "obj", obj), ("bom", "csv", bill(parts)),
+                               ("exploded", "png", png)]:
+            paths[key] = write_output(key, ext, data)
+    except Exception:
+        for path in paths.values():
+            Path(path).unlink(missing_ok=True)
+        raise
+    payload.update(paths)
+    return CallToolResult(structuredContent=payload, content=[
+        TextContent(type="text", text=json.dumps(payload)),
+        ImageContent(type="image", mimeType="image/png", data=base64.b64encode(png).decode("ascii")),
+    ])
 
 
 if __name__ == "__main__":

@@ -290,6 +290,70 @@ async def exercise(folder):
             stream.write(b"x")
         assert (await client.call_tool("sculta_render", dict(filename=big.name))).isError
         print("Combined measurements and 500k triangle STL preview passed")
+        from xml.etree import ElementTree
+        block = (await invoke("box", width=40, depth=24, height=12)).structuredContent
+        block_name = Path(block["path"]).name
+        for axis, plane, dims in [("x","yz",[24,12]), ("y","zx",[12,40]), ("z","xy",[40,24])]:
+            cut = (await invoke("section", filename=block_name, axis=axis, offset=1)).structuredContent
+            assert cut["dimensions_uv"] == dims and cut["plane_axes"] == plane
+            assert cut["area"] == dims[0]*dims[1] and cut["perimeter"] == 2*sum(dims)
+        tube = (await invoke("pipe", outer_radius=12, inner_radius=9, height=30,
+                             segments=96, format="stl")).structuredContent
+        tube_path = Path(tube["path"])
+        raw_tube = tube_path.read_bytes()
+        section = (await invoke("section", filename=tube_path.name)).structuredContent
+        assert section["contours"] == 2
+        assert math.isclose(section["area"], 48*math.sin(math.tau/96)*(12**2-9**2), rel_tol=1e-6)
+        assert math.isclose(section["perimeter"], 192*math.sin(math.pi/96)*(12+9), rel_tol=1e-6)
+        svg = ElementTree.parse(section["path"]).getroot()
+        assert svg[0].get("fill-rule") == "evenodd" and svg[0].get("d").count("Z") == 2
+        cad = (await invoke("section", filename=tube_path.name, format="dxf")).structuredContent
+        pairs = Path(cad["path"]).read_text().splitlines()
+        tags = list(zip(pairs[::2], pairs[1::2]))
+        assert tags.count(("0","POLYLINE")) == tags.count(("0","SEQEND")) == 2
+        assert tags.count(("70","1")) == 2 and tags[-1] == ("0","EOF")
+        assert tube_path.read_bytes() == raw_tube
+        before = set(folder.iterdir())
+        for args in [dict(filename=block_name, offset=6), dict(filename=block_name, offset=-40),
+                     dict(filename="../bad.stl"), dict(filename=block_name, axis="w")]:
+            assert (await client.call_tool("sculta_section", args)).isError
+        assert set(folder.iterdir()) == before
+        print("XYZ sections, annular net area, inner perimeter, SVG and DXF passed")
+        import csv
+        base_part = dict(name="base", filename=block_name)
+        def mounted(name, **kwargs):
+            return dict(name=name, filename=block_name, mate_to="base", **kwargs)
+        prior = Path(block["path"]).read_bytes()
+        arrangement = await invoke("assemble", parts=[
+            base_part, mounted("cap", placement="+z"), mounted("left", placement="-x", offset=[-2,0,0]),
+            mounted("bottom", placement="-z", offset=[0,0,1])])
+        report = arrangement.structuredContent
+        pairs = {(p["first"],p["second"]):p for p in report["pairs"]}
+        assert len(pairs)==6 and report["interferences"] == 1
+        assert pairs["base","cap"]["status"] == "contact"
+        assert pairs["base","left"]["status"] == "separate"
+        assert math.isclose(pairs["base","bottom"]["overlap_volume"], 40*24)
+        assert report["instances"][1]["translation"] == [0,0,12]
+        assert Path(report["assembly"]).read_text().count("o ") == 4
+        with Path(report["bom"]).open(encoding="utf-8-sig", newline="") as stream:
+            assert list(csv.reader(stream))[1:] == [[block_name, "4", "base cap left bottom"]]
+        assert Path(report["exploded"]).read_bytes() == base64.b64decode(arrangement.content[1].data)
+        assert Image.open(BytesIO(base64.b64decode(arrangement.content[1].data))).size == (640,640)
+        assert Path(block["path"]).read_bytes() == prior
+        shaft = (await invoke("cylinder", radius=5, height=20)).structuredContent
+        concentric = await invoke("assemble", parts=[
+            dict(name="pipe", filename=tube_path.name),
+            dict(name="shaft", filename=Path(shaft["path"]).name, mate_to="pipe")])
+        assert concentric.structuredContent["pairs"][0]["status"] == "separate"
+        near = await invoke("assemble", contact_tolerance=.01, parts=[
+            base_part, mounted("top", placement="+z", rotate_deg=[90,0,0], offset=[0,0,.005])])
+        assert near.structuredContent["pairs"][0]["status"] == "contact"
+        before = set(folder.iterdir())
+        for items in [[base_part,base_part], [mounted("bad"),base_part],
+                      [base_part, dict(name="b",filename="../bad.obj")]]:
+            assert (await client.call_tool("sculta_assemble",dict(parts=items))).isError
+        assert set(folder.iterdir()) == before
+        print("Assembly contact, clearance, interference, OBJ, BOM and exploded views passed")
 
 
 if __name__ == "__main__":
