@@ -65,6 +65,27 @@ The base lies at −height/2 and the top at +height/2. Each rectangle is centere
 
 </details>
 
+### 旋转体 · Solids of revolution
+
+运行 `make`，选择下方命令并把输出重定向到 OBJ 文件。所有示例都绕 Z 轴旋转。  
+Build with `make`. Save each command’s output as OBJ, for example:
+
+```sh
+build/sculta-rattle pipe 12 9 30 96 > sleeve.obj
+build/sculta-rattle revolve 64 8 -12 10 0 6 12 > spool.obj
+```
+
+| CLI example | 参数 · Parameters |
+| --- | --- |
+| `cyl 5 10 64` | 圆柱 · radius, height, segments (3–128). Alias: `cylinder` |
+| `cone 5 0 10 64` | 圆锥或圆台 · bottom radius, top radius, height, segments (3–128). Either end may be a point |
+| `pipe 12 9 30 96` | 空心管 · outer radius, inner radius, height, segments (6–128). Radii, wall and height must exceed 1e-6 |
+| `sphere 5 64 32` | 球 · radius, longitude segments (4–96), latitude segments (3–48) |
+| `torus 8 2 64 32` | 圆环 · major radius > minor radius, major segments (6–96), minor segments (4–48) |
+| `revolve 64 8 -12 10 0 6 12` | 自定义轮廓 · segments (6–128), then two or more positive radius and strictly increasing Z pairs |
+
+Segment counts are clamped to the listed ranges. The CLI closes both ends of an open profile and shares each pole across triangles. `make test` checks edges, Euler characteristic and signed volume. These commands run in the CLI. The offline Studio has its own JavaScript geometry.
+
 <a name="box-benchmarks"></a>
 
 ## 性能对比 · Box benchmarks
@@ -74,12 +95,7 @@ The base lies at −height/2 and the top at +height/2. Each rectangle is centere
 
 | 每轮任务 · Workload | Sculta | Sculta Rattle | 结果 · Result |
 | :--- | ---: | ---: | ---: |
-| 50 万个盒体 · 500k boxes | 200.33 ms | 7.13 ms ### [下载离线建模工具 · Download Sculta Studio ↓](https://github.com/ShuaixinHuang/sculta-rattle/raw/refs/heads/main/downloads/Sculta-Studio.zip)
-
-解压后用电脑浏览器打开 **index.html**。修改长方体或棱台尺寸，拖动旋转，选择 OBJ 或 STL 下载。另有 9 个固定姿态可预览，配套材质在 `models/`。  
-Extract and open **index.html** in a desktop browser. Edit a box or frustum, drag to orbit and export OBJ or binary STL. Explore nine fixed poses with companion materials in `models/`.
-
-| **28.1×** throughput |
+| 50 万个盒体 · 500k boxes | 200.33 ms | 7.13 ms | **28.1×** throughput |
 | 内存格式化 · Format 30k records | 91.38 ms | 77.25 ms | **−15.5%** |
 | OBJ 写盘 · Export 30k records | 91.92 ms | 78.20 ms | **−14.9%** |
 | OBJ 文件大小 · File size | 7,986,056 B | 7,986,056 B | **0 B** |

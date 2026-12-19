@@ -27,6 +27,60 @@ def dot(a, b):
     return sum(x*y for x, y in zip(a, b))
 
 
+class RotationalGeometry(unittest.TestCase):
+    def check_mesh(self, args, chi, expected):
+        result = run(*args)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        vertices = []
+        edges = Counter()
+        faces = 0
+        volume = 0.0
+        for line in result.stdout.splitlines():
+            kind, *values = line.split()
+            if kind == "v":
+                point = tuple(map(float, values))
+                self.assertTrue(all(map(math.isfinite, point)))
+                vertices.append(point)
+            elif kind == "f":
+                face = [int(x)-1 for x in values]
+                self.assertTrue(all(0 <= i < len(vertices) for i in face))
+                self.assertEqual(len(face), len(set(face)))
+                faces += 1
+                edges.update(zip(face, face[1:]+face[:1]))
+                a = vertices[face[0]]
+                for i in range(1, len(face)-1):
+                    b, c = vertices[face[i]], vertices[face[i+1]]
+                    self.assertGreater(math.hypot(*cross(sub(b,a), sub(c,a))), 0)
+                    volume += dot(a, cross(b,c))/6
+        self.assertEqual(len(vertices), len(set(vertices)))
+        for (a,b), count in edges.items():
+            self.assertEqual((count, edges[b,a]), (1,1))
+        self.assertEqual(len(vertices)-len(edges)//2+faces, chi)
+        self.assertAlmostEqual(volume, expected, delta=expected*0.01)
+
+    def test_rotations(self):
+        pi = math.pi
+        for args, chi, volume in [
+            (("cyl",2,3,64),2,12*pi),
+            (("cylinder",2,3,64),2,12*pi),
+            (("cone",2,0,3,64),2,4*pi),
+            (("cone",0,2,3,64),2,4*pi),
+            (("cone",2,1,3,64),2,7*pi),
+            (("pipe",3,2,4,64),0,20*pi),
+            (("sphere",2,64,48),2,32*pi/3),
+            (("torus",4,1,64,48),0,8*pi*pi),
+            (("revolve",64,1,-3,2,0,1,3),2,14*pi),
+        ]:
+            with self.subTest(args=args):
+                self.check_mesh(args, chi, volume)
+
+    def test_invalid_profiles(self):
+        for args in [("cone",0,0,2,6), ("pipe",1,2,3,6), ("torus",1,1,6,4),
+                     ("sphere","nan",8,4), ("cyl",1,2,"3.5"), ("revolve",8,1,0,2,-1)]:
+            result = run(*args)
+            self.assertEqual((result.returncode, result.stdout), (2,""))
+
+
 class Geometry(unittest.TestCase):
     def check_solid(self, args, x, y, u, v, h):
         result = run(*args)
