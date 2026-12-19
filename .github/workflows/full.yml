@@ -1,0 +1,19 @@
+name: Sculta full engine
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  full:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: make full-test
+      - run: rustup target add wasm32-unknown-unknown
+      - run: python3 -m pip install numpy playwright && python3 -m playwright install chromium
+      - run: make studio-full
+      - run: python3 tests/full_browser.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Sculta-Studio-Full
+          path: build/Sculta-Studio-Full.zip
