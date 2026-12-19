@@ -3,6 +3,7 @@
 import manifold3d as md
 import numpy as np
 import argparse
+from itertools import product
 from functools import lru_cache
 import math
 import struct
@@ -155,7 +156,8 @@ Vector = tuple[Z, Z, Z]
 class Part(BaseModel, extra="forbid"):
     op: Literal["base", "union", "difference", "intersection"]
     shape: Literal["box", "cylinder", "cone", "pipe", "sphere", "torus", "model",
-                   "hole", "counterbore", "countersink", "slot", "text", "outline", "stroke"]
+                   "hole", "counterbore", "countersink", "slot", "text", "outline", "stroke",
+                   "round_box", "chamfer_box", "heightmap"]
     dimensions: Annotated[list[Radius], Field(max_length=4)] = Field(default_factory=list)
     filename: str | None = None
     segments: Annotated[int, Field(ge=6, le=256)] = 64
@@ -166,6 +168,7 @@ class Part(BaseModel, extra="forbid"):
     contours: Annotated[list[Annotated[list[tuple[Z,Z]], Field(min_length=3,max_length=4096)]],
                         Field(max_length=64)] = Field(default_factory=list)
     path: Annotated[list[Vector], Field(max_length=128)] = Field(default_factory=list)
+    wrap_radius: Size | None = None
     pitch: Vector | None = None
     copies: Annotated[int, Field(ge=1, le=64)] = 1
 
@@ -372,6 +375,8 @@ def carving(step):
     if section.is_empty() or section.num_vert()>50000:
         raise ValueError("Empty or overly detailed engraving")
     depth = d[-1]
+    if step.wrap_radius is not None:
+        return wrap(section,step,depth)
     return section.extrude(depth).translate((0,0,-depth if step.op=="difference" else 0))
 
 
@@ -393,14 +398,99 @@ def stroke(step, primitive):
     return md.Manifold.batch_boolean(spans,md.OpType.Add)
 
 
+def stock(step):
+    """Hull of eight rounded or clipped corners, centered like the CLI box."""
+    if len(step.dimensions) != 4:
+        raise ValueError("Supply [width,depth,height,edge]")
+    x, y, z, edge = step.dimensions
+    if not 1e-9 < edge < min(x,y,z)/2:
+        raise ValueError("Edge must be positive and below half the smallest dimension")
+    half = np.array([x,y,z])/2
+    signs = np.array(list(product((-1,1), repeat=3)))
+    if step.shape == "chamfer_box":
+        points = signs[:,None,:] * (half - np.eye(3)*edge)
+        return md.Manifold.hull_points(points.reshape(-1,3))
+    if step.segments % 4:
+        raise ValueError("Use a multiple of four segments for rounded corners")
+    ball = md.Manifold.sphere(edge, step.segments)
+    return md.Manifold.batch_hull([ball.translate(v) for v in signs*(half-edge)])
+
+
+def wrap(section, step, depth):
+    # Local X is arc length, Y becomes axial Z, positive normal points to -Y.
+    radius = step.wrap_radius
+    left, _, right, _ = section.bounds()
+    if max(abs(left),abs(right)) >= math.pi*radius or depth >= radius:
+        raise ValueError("Keep the design inside the seam and the depth below radius")
+    # Extend into the stock to bridge chord gaps on a faceted cylinder.
+    overlap = radius*(1-math.cos(math.pi/step.segments))*2
+    low = -depth if step.op == "difference" else -overlap
+    high = overlap if step.op == "difference" else depth
+    if step.op == "difference" and depth <= overlap/2:
+        raise ValueError("Cut too shallow for the cylinder facets. Increase segments")
+    blank = section.extrude(high-low).translate((0,0,low))
+    n = max(2, math.ceil((right-left)*step.segments/(math.tau*radius)))
+    if blank.num_tri()*n*n > 400000:
+        raise ValueError("Reduce wrap segments, lettering length or outline detail")
+    def bend(points):
+        angle = points[:,0]/radius
+        r = radius + points[:,2]
+        return np.column_stack((r*np.sin(angle), -r*np.cos(angle), points[:,1]))
+    return blank.refine(n).warp_batch(bend)
+
+
+def heightmap(step):
+    """Sample a grayscale raster and close the surface with a flat back."""
+    from PIL import Image
+    name = step.filename
+    if not name or Path(name).name != name or Path(name).suffix.lower() not in (".jpg",".jpeg",".png"):
+        raise ValueError("Supply a PNG or JPEG basename")
+    path = OUTPUT/name
+    if path.is_symlink() or not path.is_file() or path.stat().st_size > 16*1024**2:
+        raise ValueError("Expected a local image up to 16 MiB")
+    if len(step.dimensions)!=4 or min(step.dimensions)<=1e-9:
+        raise ValueError("Supply positive [width,height,backing,relief]")
+    width, height, backing, relief = step.dimensions
+    with Image.open(path,formats=["JPEG","PNG"]) as img:
+        if img.width*img.height > 16000000 or min(img.size)<2:
+            raise ValueError("Use 2x2 to 16 megapixel images")
+        img.thumbnail((step.segments,step.segments))
+        if min(img.size)<2:
+            raise ValueError("Increase segments or reduce image aspect ratio")
+        rgba = img.convert("RGBA")
+        gray = np.asarray(rgba.convert("L"),dtype=float)*np.asarray(rgba.getchannel("A"))/65025
+    rows, cols = gray.shape
+    x,y = np.meshgrid(np.linspace(-width/2,width/2,cols),np.linspace(-height/2,height/2,rows))
+    top = np.column_stack((x.ravel(), y.ravel(), backing+relief*gray[::-1].ravel()))
+    bottom = top.copy()
+    bottom[:,2] = 0
+    count = rows*cols
+    grid = np.arange(count).reshape(rows,cols)
+    a = grid[:-1,:-1].ravel()
+    faces = np.vstack((np.column_stack((a,a+1,a+cols+1)),np.column_stack((a,a+cols+1,a+cols))))
+    ring = np.concatenate((grid[0,:-1],grid[:-1,-1],grid[-1,:0:-1],grid[:0:-1,0]))
+    nxt = np.roll(ring,-1)
+    triangles = np.vstack((faces,faces[:,::-1]+count,
+                           np.column_stack((ring+count,nxt+count,nxt)),
+                           np.column_stack((ring+count,nxt,ring))))
+    return md.Manifold(md.Mesh64(np.vstack((top,bottom)), triangles.astype(np.uint64)))
+
+
 def operand(step, primitive):
+    if step.wrap_radius is not None and step.shape not in ("text","outline"):
+        raise ValueError("Only text and outlines can wrap")
     if step.path and step.shape != "stroke":
         raise ValueError("Only strokes take a path")
-    if step.shape != "model" and step.filename is not None:
-        raise ValueError("Only models take filenames")
+    if step.shape not in ("model","heightmap") and step.filename is not None:
+        raise ValueError("Only models and heightmaps take filenames")
     if step.shape not in ("text","outline") and (step.text is not None or step.contours):
         raise ValueError("Unexpected engraving data")
-    if step.shape == "stroke":
+    if step.shape in ("round_box","chamfer_box"):
+        solid = stock(step)
+    elif step.shape == "heightmap":
+        solid = heightmap(step)
+        check_solid(solid)
+    elif step.shape == "stroke":
         solid = stroke(step,primitive)
     elif step.shape in CUTTERS:
         solid = cutter(step,primitive)
@@ -459,6 +549,9 @@ def sculta_compose(steps: Annotated[list[Part], Field(min_length=1,max_length=64
     For engraving use shape text [height,depth] plus text (centered), or outline
     [depth] plus contours (XY rings, even-odd). Union raises these along +Z.
     Stroke [radius] sweeps a ball along a 3D center path of XYZ triples for grooves or beads.
+    round_box or chamfer_box [width,depth,height,edge] treats all edges.
+    heightmap [width,height,backing,relief] uses a PNG/JPEG filename and starts at Z=0.
+    For text/outline set wrap_radius to wrap around Z at the -Y side, matching cylinder segments.
     Saves a new file. Use cutters longer than stock for through holes.
     """
     if steps[0].op != "base" or steps[0].copies != 1 or sum(s.copies for s in steps)>128:
@@ -506,6 +599,76 @@ def sculta_compose(steps: Annotated[list[Part], Field(min_length=1,max_length=64
         data = binary_stl(vertices,faces,len(faces))
     saved = save("assembly",format,vertices,faces,data)
     return PartResult(**saved.model_dump(), volume=result.volume())
+
+
+class Binding(BaseModel, extra="forbid"):
+    step: Annotated[int, Field(ge=0,lt=64)]
+    field: Literal["dimensions","translate","rotate_deg","scale","pitch","wrap_radius"]
+    index: Annotated[int, Field(ge=0,le=3)] = 0
+    parameter: Annotated[str, Field(min_length=1,max_length=64)]
+    factor: Z = 1
+    offset: Z = 0
+
+
+class Recipe(BaseModel, extra="forbid"):
+    steps: Annotated[list[Part], Field(min_length=1,max_length=64)]
+    bindings: Annotated[list[Binding], Field(min_length=1,max_length=256)]
+    values: dict[str,Z]
+
+
+class Rebuilt(PartResult):
+    recipe: str
+    values: dict[str,Z]
+
+
+@server.tool()
+def sculta_parametric(design: Recipe | str, changes: dict[str,Z] | None = None,
+                      format: Format = "obj") -> Rebuilt:
+    """Build a design {steps,bindings,values} or rebuild from its returned recipe basename.
+    Each zero-based binding writes factor*parameter+offset to an existing field component.
+    Pass changes by parameter name. Saves a fresh recipe and mesh, preserving originals.
+    """
+    if isinstance(design,str):
+        if Path(design).name != design or not design.startswith("design-") or not design.endswith(".json"):
+            raise ValueError("Use a saved design basename")
+        path = OUTPUT/design
+        if path.is_symlink() or not path.is_file() or path.stat().st_size > 2000000:
+            raise ValueError("Invalid saved design")
+        design = Recipe.model_validate_json(path.read_bytes())
+    params = {b.parameter for b in design.bindings}
+    if set(design.values)!=params or set(changes or {})-params:
+        raise ValueError("Values must match bindings and changes must use known parameters")
+    design = design.model_copy(update={"values":{**design.values,**(changes or {})}})
+    rows = [s.model_dump(mode="json") for s in design.steps]
+    targets = set()
+    for b in design.bindings:
+        target = (b.step,b.field,b.index)
+        if target in targets or b.step>=len(rows):
+            raise ValueError("Duplicate target or missing step")
+        targets.add(target)
+        value = design.values[b.parameter]*b.factor+b.offset
+        row = rows[b.step]
+        if b.field=="wrap_radius" and b.index==0:
+            row[b.field] = value
+        elif isinstance(row[b.field],list) and b.index<len(row[b.field]):
+            row[b.field][b.index] = value
+        else:
+            raise ValueError("Missing field or invalid component index")
+    payload = design.model_dump_json().encode()
+    if len(payload)>2000000:
+        raise ValueError("Design exceeds 2 MB")
+    model = sculta_compose([Part.model_validate(row) for row in rows], format)
+    recipe_path = None
+    try:
+        with tempfile.NamedTemporaryFile(dir=OUTPUT,prefix="design-",suffix=".json",delete=False) as out:
+            recipe_path = Path(out.name)
+            out.write(payload)
+    except OSError:
+        if recipe_path is not None:
+            recipe_path.unlink(missing_ok=True)
+        Path(model.path).unlink(missing_ok=True)
+        raise
+    return Rebuilt(**model.model_dump(),recipe=Path(out.name).name,values=design.values)
 
 
 if __name__ == "__main__":
