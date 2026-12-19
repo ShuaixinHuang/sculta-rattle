@@ -424,6 +424,29 @@ async def exercise(folder):
             overlap_volume=float(top["overlap_volume"]))
         assert {int(r["frame"]) for r in rows if r["interference"] == "1"} == set(scan["interference_frames"])
         assert motion["csv_path"] is None
+        piston = (await invoke("slider_crank", crank_radius=10, rod_length=40,
+                               rpm=60, seconds=1, fps=12)).structuredContent
+        assert piston["stroke"] == 20 and piston["period_seconds"] == 1
+        clip = read_frames(piston["path"])
+        assert next(clip)["size"] == (960, 540)
+        assert sum(1 for _ in clip) == 12
+        with Path(piston["csv_path"]).open(newline="") as source:
+            samples = [{k:float(v) for k,v in row.items()} for row in csv.DictReader(source)]
+        assert len(samples) == 12
+        assert samples[0]["displacement"] == 20 and samples[6]["displacement"] == 0
+        assert math.isclose(samples[3]["velocity"], -10*math.tau)
+        assert math.isclose(samples[0]["acceleration"], -12.5*math.tau**2)
+        for s in samples:
+            assert math.isclose(math.hypot(s["slider_x"]-s["pin_x"], s["pin_y"]), 40)
+        before = set(folder.iterdir())
+        reverse = (await invoke("slider_crank", crank_radius=10, rod_length=40,
+                                rpm=-60, seconds=1, fps=12, video=False,
+                                export_csv=False)).structuredContent
+        assert math.isclose(reverse["sampled_peak_speed"], piston["sampled_peak_speed"])
+        for length in (9, 10):
+            assert (await client.call_tool("sculta_slider_crank",
+                          dict(crank_radius=10, rod_length=length))).isError
+        assert set(folder.iterdir()) == before
         print("Mechanical parts, flange contours and planetary assembly passed")
 
 

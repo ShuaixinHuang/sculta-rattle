@@ -10,6 +10,7 @@ from section_export import section_bytes
 from assembly import Axis, Instance, place, check_pairs, layout, export_geometry, bill
 import mechanical
 import planetary_motion
+import slider_crank
 import argparse
 from array import array
 from itertools import product
@@ -913,6 +914,7 @@ def export_component(name, fmt, solid, **metadata):
 
 
 planetary_motion.register(server, write_output)
+slider_crank.register(server, write_output)
 mechanical.register(server, make_primitive, export_component)
 
 

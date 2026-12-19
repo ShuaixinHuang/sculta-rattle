@@ -4,8 +4,6 @@ import csv
 import io
 import math
 from pathlib import Path
-import subprocess
-from tempfile import TemporaryDirectory
 from typing import Annotated
 
 import manifold3d as md
@@ -13,6 +11,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 from pydantic import Field
 
+from motion_video import encode
 from mechanical import Dim, Teeth, gear_outline, planetary_layout
 
 
@@ -70,27 +69,6 @@ def render(ring, sun, satellites, ratio, rpm, carrier, spin, t, collision):
     if collision:
         label(920, "TOOTH OVERLAP", 34, "#ff8169")
     return img.resize((960, 540), Image.Resampling.LANCZOS).tobytes()
-
-
-def encode(frames, fps):
-    from imageio_ffmpeg import get_ffmpeg_exe
-    with TemporaryDirectory() as tmp:
-        path = Path(tmp)/"motion.mp4"
-        cmd = [get_ffmpeg_exe(), "-loglevel", "error", "-f", "rawvideo",
-               "-pix_fmt", "rgb24", "-s", "960x540", "-r", str(fps),
-               "-i", "pipe:0", "-an", "-c:v", "libx264", "-threads", "2",
-               "-pix_fmt", "yuv420p", "-crf", "17", "-movflags", "+faststart", str(path)]
-        with subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL) as proc:
-            try:
-                for frame in frames:
-                    proc.stdin.write(frame)
-                proc.stdin.close()
-                if proc.wait(timeout=60):
-                    raise RuntimeError("MP4 encoding failed")
-            finally:
-                if proc.poll() is None:
-                    proc.kill()
-        return path.read_bytes()
 
 
 def register(server, write_output):
