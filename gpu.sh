@@ -13,16 +13,16 @@ if [[ -z "$ff" ]]; then
   ff=$(PYTHONPATH=build/tools python3 -c 'import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())')
 fi
 bin=$(command -v blender || true)
-if [[ -z "$bin" ]] || ! "$bin" -v | grep -E '^Blender 4\.[345]' >/dev/null; then
-  version=blender-4.3.2-linux-x64
+if [[ -z "$bin" ]] || ! "$bin" -v | grep -E '^Blender 4\.[5]' >/dev/null; then
+  version=blender-4.5.3-linux-x64
   bin="$PWD/build/$version/blender"
   if [[ ! -x "$bin" ]]; then
-    echo 'Fetching official Blender 4.3.2'
+    echo 'Fetching official Blender 4.5.3'
     (
       cd build
-      url=https://download.blender.org/release/Blender4.3
-      curl --connect-timeout 12 --max-time 600 --retry 1 -fL "$url/$version.tar.xz" -o "$version.tar.xz"
-      curl --connect-timeout 12 --max-time 30 -fsSL "$url/blender-4.3.2.sha256" | grep -F "$version.tar.xz" | sha256sum -c -
+      url=https://download.blender.org/release/Blender4.5
+      curl --connect-timeout 12 --max-time 600 --retry 1 -C - -fL "$url/$version.tar.xz" -o "$version.tar.xz"
+      curl --connect-timeout 12 --max-time 30 -fsSL "$url/blender-4.5.3.sha256" | grep -F "$version.tar.xz" | sha256sum -c -
       tar -xf "$version.tar.xz"
     )
   fi
