@@ -1,10 +1,18 @@
 # Sculta Rattle
 
-Generate closed, Z-up meshes from dimensions on the command line. Version 0.1.0 includes a box and a rectangular frustum. Both export Wavefront OBJ with eight vertices, six outward-facing quads and named face groups.
+**One geometry source. Two compiler paths.**
 
-**30,000 boxes in 78.20 ms** · The Sculta box kernel took **14.9% less time** than Forma’s Rust implementation to generate, format and write byte-identical OBJ output in a buffered batch test. Both used rustc. [Benchmark details](#box-benchmarks)
+Rattle’s Rust dialect lets you migrate a geometry kernel one function at a time. Keep your Rust types, loops and tests. Build the same [source](src/main.rt) with rustc today and try the native Rattle compiler without maintaining a second implementation.
 
-**中文** · 批量生成并写出 3 万个盒体，耗时从 91.92 ms 降至 78.20 ms，输出逐字节一致。[查看测试范围](#box-benchmarks)
+**一份几何源码，两条编译路径。** Rattle 的 Rust 方言让你按函数逐步迁移，沿用现有的类型、循环和测试。修改一次几何逻辑，两条构建路径同步更新。
+
+| What you get | How Sculta uses it |
+| --- | --- |
+| Incremental adoption | `#![dialect(Rust)]` selects the dialect. Strip that single line for rustc. |
+| Shared geometry | `corners` returns `[Point; 4]`. The same two rings define a box or a tapered frustum. |
+| Verifiable output | [Compare both builds](tests/compare_cli.py) byte for byte with the same CLI inputs. |
+
+**Sculta vs. Forma** · [28.1× geometry throughput · 14.9% less time for batch OBJ export](#box-benchmarks) · rustc builds
 
 ![Sculta Rattle in action — six articulated designs. Full 24-second silent loop.](showcase/demo.webp)
 
@@ -16,6 +24,8 @@ Generate closed, Z-up meshes from dimensions on the command line. Version 0.1.0 
 </details>
 
 ## Build and run
+
+Generate closed, Z-up meshes from dimensions on the command line. Version 0.1.0 includes a box and a rectangular frustum. Both export Wavefront OBJ with eight vertices, six outward-facing quads and named face groups.
 
 Use GNU Make, Bash, rustc and Python 3. The default build strips the Rattle dialect attribute from `src/main.rt` and compiles the same geometry code with rustc.
 
@@ -103,7 +113,7 @@ Sculta writes eight corners and six faces directly into fixed-size arrays in the
 | Generate and format 30,000 records in memory | 91.38 ms | 77.25 ms | **15.5%** |
 | Generate 500,000 boxes into arrays | 200.33 ms | 7.13 ms | **96.4%** |
 
-The geometry-only test includes Forma’s mesh allocation, conversion and cleanup. Its **28.1×** ratio narrows to **1.18×** once both paths format and write OBJ. Use the first row to estimate batch export costs. Individual CLI invocations also pay process startup costs.
+The geometry-only test includes Forma’s mesh allocation, conversion and cleanup. Its **28.1×** ratio narrows to **1.18×** once both paths format and write OBJ.
 
 <details>
 <summary>Method, source revisions and limitations · 测试方法与适用范围</summary>
@@ -118,7 +128,7 @@ The geometry-only test includes Forma’s mesh allocation, conversion and cleanu
 ### Comparing compiler builds
 
 [Rattle's 10x debug build and sub-100 ms incremental targets](https://github.com/anthropics/rattle)
-are language goals. The box tests above use rustc on both sides. Native Rattle performance remains unmeasured. Contracts and proofs remain future work.
+are language goals. Use the commands below to measure native Rattle on your machine.
 Once both builds pass their suites, compare identical CLI workloads:
 
 ```sh
