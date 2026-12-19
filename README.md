@@ -46,15 +46,25 @@ All eight save unique local files (OBJ by default, binary STL on request) and re
 
 > 检查输出目录中的 part.obj。修正重复面和法线，保留设计开口。对闭合模型尝试减到 1500 个三角面，体积变化控制在 2% 内。对结果重新检查尺寸，返回正视、右视、俯视和轴测图。
 
-Update dependencies with `.venv/bin/python -m pip install -r tools/requirements-mcp.txt` and restart the MCP client. Use only basenames in the configured output directory. Inputs retain the 16 MiB file limit. Each successful operation saves a new file.
+Update dependencies with `.venv/bin/python -m pip install -r tools/requirements-mcp.txt` and restart the MCP client. Use only basenames in the configured output directory. OBJ inputs and repair inputs are limited to 16 MiB. Rendering, inspection and simplification also accept binary STL up to 500,000 triangles (25,000,084 bytes). Each successful operation saves a new file.
 
 | Tool | Example arguments | Behavior |
 | --- | --- | --- |
 | `sculta_repair` | `{"filename":"part.obj","fill_small_holes":false}` | Weld identical coordinates, remove duplicate and zero-area triangles and fix winding on a single shell. Up to 100k triangles. Open meshes fail unless explicitly patched. |
 | `sculta_simplify` | `{"filename":"part.obj","target_triangles":1500,"max_volume_change":0.02}` | Quadric reduction for closed solids up to 500k triangles. Returns actual count and relative volume change. Rejects changes in the list of shell genera. |
-| `sculta_render` | `{"filename":"part.obj","view_size":384}` | CPU depth-buffer preview for up to 50k triangles. Each view is 128–768 pixels. Returns a PNG image and its local path. |
+| `sculta_render` | `{"filename":"part.obj","view_size":384}` | Full-resolution CPU depth-buffer preview for up to 500k triangles. Each view is 128–768 pixels. Returns a PNG image and its local path. |
 
 Repair and reduction accept `"format":"stl"` or default to OBJ. Enable `fill_small_holes` only for unintended triangular or quadrilateral openings. Recheck dimensions with `sculta_inspect` since a volume tolerance does not bound local surface error. The image helps a vision-capable client review geometry. It contains no textures.
+
+#### 一次返回四视图和检测结果 · Preview and inspect together
+
+> 用 sculta_render 检查 part.stl，预期尺寸为 40 × 24 × 12，公差 0.01。展示四视图，分别说明尺寸是否达标、网格是否闭合。
+
+```json
+{"filename":"part.stl","view_size":384,"expected_xyz":[40,24,12],"tolerance":0.01}
+```
+
+Providing `expected_xyz` or setting `inspect` to true adds a structured inspection report and a text copy after the PNG. The original mesh is read once and rendered without decimation. An open surface can still be previewed with a null volume. If a view exceeds 80 million candidate pixels due to overlapping geometry, reduce `view_size` or simplify a copy. Run `python3 tests/preview_bench.py` for a local timing of the rendering stage alone.
 
 #### 模型检测与尺寸验收 · Mesh inspection
 
@@ -68,7 +78,7 @@ Call `sculta_inspect` with a basename in the configured output directory. For ex
 
 The box has surface area **3456** square units and volume **11520** cubic units. Check `solid_check_passed` and `dimensions_match` separately. Bounds use referenced vertices and deviations are measured minus expected. Omit `expected_xyz` to skip the dimension comparison. Measurements describe the tessellated mesh.
 
-The inspector reports open edges, edges shared by more than two triangles, inconsistent winding and zero-area triangles. A failed solid check returns null volume. OBJ connectivity uses vertex indices and binary STL uses exact coordinate matches. These checks do not certify printability or rule out self-intersections. Read-only, up to 16 MiB and 500,000 triangles, with the same input formats as solid editing.
+The inspector reports open edges, edges shared by more than two triangles, inconsistent winding and zero-area triangles. A failed solid check returns null volume. OBJ connectivity uses vertex indices and binary STL uses exact coordinate matches. These checks do not certify printability or rule out self-intersections. Read-only, up to 500,000 triangles. OBJ up to 16 MiB or binary STL up to 25,000,084 bytes.
 
 #### 组合建模与编辑 · AI solid editing
 
@@ -460,3 +470,4 @@ The suite compares OBJ examples, checks every directed edge against its reverse,
 ---
 
 [GPL-3.0-or-later](LICENSE)　·　[来源说明 · Attribution](NOTICE.md)　·　[几何源码 · Source](src/main.rt)　·　[全部视频 · Clips](showcase/films)
+
