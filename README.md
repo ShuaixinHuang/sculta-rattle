@@ -51,7 +51,9 @@ GPL-3.0-or-later. See [LICENSE](LICENSE) and [source attribution](NOTICE.md).
 
 ## Rattle migration showcase
 
-[Model generator](showcase/models.py) · [Renderer](showcase/render.py)
+[Model generator](showcase/models.py) · [Renderer](showcase/render.py) · [Snap and formation](showcase/choreography.py)
+
+In *Pulse Squad*, a mechanical hand sends a signal to five other machines. The click lands at 4.88 seconds in both soundtracks. The README loops are silent. The snap is stylized for readability at 25 fps.
 
 The port extends the original Rust box routine with a shared frustum path and CLI.
 The six designs use only the two example meshes.
@@ -59,7 +61,7 @@ The six designs use only the two example meshes.
 | Model | Parts | Motion |
 | --- | ---: | --- |
 | Kite | 398 | Wing deployment and arm lift |
-| Grip | 401 | Four three-segment fingers and a two-segment thumb curl into a fist |
+| Grip | 401 | A 14-segment hand snaps its fingers and opens from a fist |
 | Ember | 360 | A two-sided guard unfolds around the blade |
 | Scarab | 350 | Two sets of three legs alternate |
 | Bastion | 370 | Turret swivel and barrel recoil |
@@ -78,11 +80,11 @@ make showcase-test    # regenerate build/*.obj and *.mtl, check exported faces
 make showcase-video     # English MP4 with original music
 make showcase-video-zh  # Chinese MP4
 python3 showcase/preview.py  # README loops from both films
-python3 showcase/pack.py     # OBJ/MTL archive including open and closed hands
+python3 showcase/pack.py     # OBJ/MTL archive including four hand poses
 ```
 
 The six assemblies have 2,245 parts and 13,470 quads total.
-The motion tests check all 14 finger segments and the stationary palm.
+The motion tests check all 14 finger segments and the stationary palm. They also check fingertip proximity before the snap, separation after release and middle-finger travel.
 Tests verify indices, reverse edge pairs and outward winding per convex part.
 Parts may intersect. This is not a watertight union or a printability test.
 The renderer uses a software depth buffer and screen-space shading.

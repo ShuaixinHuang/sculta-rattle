@@ -1,4 +1,5 @@
 from motion import pose
+from choreography import effects, formation
 from models import models, f
 from check import validate
 from pathlib import Path
@@ -25,14 +26,14 @@ def label(x, y, t, s, c=w, k=0):
 from score import music
 music()
 shots = [
-    (0,"01   /   KITE","六款机械装备","从长方体和矩形棱台开始。","两种形状共用一套网格生成逻辑。","SCULTA RATTLE   /   Rust 方言"),
-    (3,"02   /   GRIP","五指联动","四指依次弯曲，","拇指向掌心合拢。","14 个活动指段"),
+    (0,"01   /   KITE","脉冲小队","从长方体和矩形棱台开始。","两种形状共用一套网格生成逻辑。","SCULTA RATTLE   /   Rust 方言"),
+    (3,"02   /   GRIP","一声响指","拇指与中指抵紧，","中指弹向掌心，唤醒全队。","14 个活动指段"),
     (4,"03   /   EMBER","折叠护手","两侧装甲成对展开。","每个零件都保持原有形状。","OBJ 零件   /   Python 动画"),
     (5,"04   /   SCARAB","六足交替步态","三足抬起，三足支撑。","两组轮流迈步。","交替三足步态"),
     (1,"05   /   BASTION","保留 rustc 工作流","两条构建路径共用几何测试。","原生 Rattle 编译尚未完成。","src/main.rt   /   Rust 方言"),
     (3,"06   /   GRIP","指节特写","从手背看五指展开。","每节手指绕自己的关节转动。","运动测试   /   零件保持刚性"),
     (2,"07   /   PULSE","2,245 个零件通过测试","逐件检查，全部闭合。","13,470 个四边形面朝向正确。","导出 OBJ 模型实测"),
-    (0,"08   /   RATTLE","构建能快十倍吗？","这是 Rattle 相对 Rust 的调试构建目标。","本项目尚未实测。","10 倍   /   工具链目标"),
+    (0,"08   /   RATTLE","六机集结","Rattle 的调试构建目标是 Rust 的十倍速。","本项目尚未实测。","10 倍   /   工具链目标"),
 ]
 if "--en" in sys.argv:
     from english import shots
@@ -67,13 +68,17 @@ for frame in range(37, 600, 75) if '--preview' in sys.argv else range(600):
     if i == 5:
         h, e, zoom = pi+.98*(1-u), .24, 124-24*u
         center = [0,-.45,1.28]
+    if i == 1:
+        h,e,zoom = -.47+.85*u,.16,101+16*sin(pi*u)
+        center = [-.42,-.9,1.14]
     if i == 7:
-        zoom = 125
-        center = [0,0,1.6]
+        v,c = formation(models,u)
+        name = "ALL SIX"
+        h,e,zoom = 0,.10,79
     if k == 4:
         roll = .54*sin(2*pi*u)
         v = v @ np.array([[cos(roll),0,-sin(roll)],[0,1,0],[sin(roll),0,cos(roll)]])
-    if k in (0,2):
+    if k in (0,2) and i!=7:
         v = v+[0,0,.18*sin(2*pi*u)]
     p = (v-center) @ np.array([[cos(h), sin(h)*sin(e), -sin(h)*cos(e)],[-sin(h), cos(h)*sin(e), -cos(h)*cos(e)],[0,cos(e),sin(e)]])
     faces = p[:, f].reshape(-1, 4, 3)
@@ -91,7 +96,14 @@ for frame in range(37, 600, 75) if '--preview' in sys.argv else range(600):
         y = (j*193)%1310
         screen[y:y+2,max(0,x):max(0,x+142)] = np.array(accent)*.38
     draw(size, len(surface), surface.ctypes.data, rgb.ctypes.data, screen.ctypes.data)
-    im.paste(Image.fromarray(screen).resize((900, 900), Image.Resampling.BILINEAR), (956, 118))
+    stage=Image.fromarray(screen).resize((900,900),Image.Resampling.BILINEAR)
+    origin=(450,450)
+    if i==1:
+        point=(np.array([-.68,-1.97,.45])-center) @ np.array([[cos(h), sin(h)*sin(e)],[-sin(h), cos(h)*sin(e)],[0,cos(e)]])
+        origin=(450+point[0]*zoom,450-point[1]*zoom)
+    if i!=5:
+        effects(stage,k,u,origin,accent,i==7)
+    im.paste(stage,(956,118))
     d = ImageDraw.Draw(im)
     d.rectangle((956, 963, 1856, 1019), fill=(9, 15, 26))
     label(1160, 990, name.upper() + '    /    ' + str(len(v)) + ' PARTS', 30, accent, 2)

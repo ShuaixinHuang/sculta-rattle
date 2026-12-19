@@ -49,3 +49,11 @@ if __name__ == "__main__":
         assert np.linalg.norm(closed[selected] - opened[selected]) > .1
     np.testing.assert_allclose(opened[rigs[3] < 0], closed[rigs[3] < 0])
     print("All 14 finger segments move with a stable palm")
+
+    # The penultimate component on each distal link is the fingertip cap.
+    def cap(t, joint):
+        return pose(hand, 3, 1, t)[rigs[3] == joint][-2].mean(axis=0)
+    assert np.linalg.norm(cap(.55, 5) - cap(.55, 13)) < .65
+    assert np.linalg.norm(cap(.65, 5) - cap(.65, 13)) > 2
+    assert cap(.55, 5)[2] - cap(.65, 5)[2] > 1.2
+    print("Snap check passed: pinch, release and middle finger travel")

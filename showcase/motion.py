@@ -16,6 +16,11 @@ def pose(vertices, model, shot, u):
         relative[..., b] = p*sin(angle) + q*cos(angle)
         out[mask] = relative + pivot
 
+    if model == 3 and shot == 1:
+        from choreography import snap
+        from models import rigs
+        snap(rigs[3],u,turn)
+        return out
     if model >= 3:
         from models import rigs
         from gear import articulate

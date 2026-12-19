@@ -23,6 +23,12 @@ def music():
         if n%32 == 0:
             sound += .12*np.sin(2*np.pi*(680*t-600*t*t))*np.exp(-7*t)
         mix[start:start+len(t)] += sound
+    # Brief drop, mechanical click and bass tail on the release frame.
+    hit = round(4.88*sr)
+    mix[hit-sr//3:hit] *= np.linspace(1,.14,sr//3)
+    t = np.arange(sr//2)/sr
+    click = rng.normal(size=len(t))*np.exp(-145*t) + .6*np.sin(2*np.pi*1830*t)*np.exp(-85*t)
+    mix[hit:hit+len(t)] += click + .72*np.sin(2*np.pi*(92*t-65*t*t))*np.exp(-8*t)
     mix[-sr//3:] *= np.linspace(1,0,sr//3)
     with wave.open("build/music.wav","wb") as stream:
         stream.setparams((1,2,sr,0,"NONE",""))
