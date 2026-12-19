@@ -2,9 +2,9 @@
 
 Generate closed, Z-up meshes from dimensions on the command line. Version 0.1.0 includes a box and a rectangular frustum. Both export Wavefront OBJ with eight vertices, six outward-facing quads and named face groups.
 
-[![Watch the English demo. Kite spreads its wings, Bastion raises its guard and Pulse reaches forward.](showcase/preview.gif)](showcase/Sculta-Rattle-EN.mp4)
+[![Watch the English demo. Kite spreads its wings, Bastion swivels its twin barrels and Pulse spins its rotors.](showcase/preview.gif)](showcase/Sculta-Rattle-EN.mp4)
 
-**[Watch the English demo · 36 seconds](showcase/Sculta-Rattle-EN.mp4)** · [中文版](showcase/Sculta-Rattle.mp4) · [Animation source](showcase/motion.py)
+**[Watch the English demo · 18 seconds](showcase/Sculta-Rattle-EN.mp4)** · [中文版](showcase/Sculta-Rattle.mp4) · [Animation source](showcase/motion.py)
 
 ## Build and run
 
@@ -49,7 +49,7 @@ GPL-3.0-or-later. See [LICENSE](LICENSE) and [source attribution](NOTICE.md).
 [English film](showcase/Sculta-Rattle-EN.mp4) · [Model generator](showcase/models.py) · [Renderer](showcase/render.py)
 
 The port extends the original Rust box routine with a shared frustum path and CLI.
-The three original mechs are external assemblies of the two example meshes.
+The three machines are assembled from the two example meshes. Kite deploys its wings, Bastion turns a twin-barrel turret on a tracked chassis, and Pulse spins concentric rotors in opposite directions.
 The Python showcase scales, rotates and places each part. It does not execute
 a native Rattle binary or prove geometry properties.
 

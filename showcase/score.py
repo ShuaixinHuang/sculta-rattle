@@ -1,0 +1,29 @@
+"""Original 160 BPM electronic score, eight beats per shot."""
+import numpy as np
+import wave
+
+def music():
+    sr = 44100
+    mix = np.zeros(18*sr)
+    rng = np.random.default_rng(43)
+    for n in range(192):
+        start = round(n*sr*3/32)
+        t = np.arange(min(sr//2,len(mix)-start))/sr
+        sound = rng.normal(size=len(t))*.055*np.exp(-t*130)
+        if n%4 == 0:
+            sound += .59*np.sin(2*np.pi*(50*t+2*(1-np.exp(-t*52))))*np.exp(-14*t)
+        if n%8 == 4:
+            sound += .22*rng.normal(size=len(t))*np.exp(-23*t)
+        if n%8 in (0,3,6):
+            freq = [55,55,65.41,49,73.42,65.41][n//32]
+            sound += .31*np.tanh(2*np.sin(2*np.pi*freq*t))*np.exp(-12*t)*(1-np.exp(-240*t))
+        if n%8 in (2,5,7):
+            freq = [440,660,880,523.25,659.25,392,587,784][(n//2)%8]
+            sound += .095*np.sin(2*np.pi*freq*t)*np.exp(-18*t)
+        if n%32 == 0:
+            sound += .12*np.sin(2*np.pi*(680*t-600*t*t))*np.exp(-7*t)
+        mix[start:start+len(t)] += sound
+    mix[-sr//3:] *= np.linspace(1,0,sr//3)
+    with wave.open("build/music.wav","wb") as stream:
+        stream.setparams((1,2,sr,0,"NONE",""))
+        stream.writeframes((np.tanh(mix)*31000).astype("<i2").tobytes())
