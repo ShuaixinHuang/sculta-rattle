@@ -117,6 +117,36 @@ async def exercise(folder):
             assert reply.isError
         assert len(list(folder.iterdir()))==count
         print("Flange volume, six holes, OBJ/STL edits and rejected operations passed")
+        plate = dict(op="base",shape="box",dimensions=[60,40,6])
+        def cut(shape, dimensions, **kw):
+            return dict(op="difference",shape=shape,dimensions=dimensions,translate=[0,0,3],**kw)
+
+        for feature, removed in [
+            (cut("hole",[2,3],copies=3,pitch=[8,0,0]), 36*area),
+            (cut("counterbore",[2,8,4,2]), (4*4+16*2)*area),
+            (cut("countersink",[2,8,4,2]), (4*4+28*2/3)*area),
+            (cut("slot",[14,4,2]), 2*(40+4*area)),
+            (cut("outline",[1],contours=[[[-4,-4],[4,-4],[4,4],[-4,4]],
+                                          [[-2,-2],[2,-2],[2,2],[-2,2]]]),48),
+        ]:
+            part = await compose([plate,feature])
+            assert math.isclose(part["volume"],14400-removed,abs_tol=1e-6), feature
+        plain = await compose([plate],"stl")
+        stock = dict(base,filename=Path(plain["path"]).name)
+        label = cut("text",[6,1],text="A08")
+        engraved = await compose([stock,label])
+        raised = await compose([stock,dict(label,op="union")])
+        assert engraved["volume"] < 14400 < raised["volume"]
+        assert math.isclose(raised["volume"]+engraved["volume"],28800,abs_tol=1e-5)
+        assert raised["dimensions_xyz"] == [60,40,7]
+        line = cut("stroke",[1],path=[[-6,0,0],[0,3,0],[6,0,0]],segments=24)
+        groove = await compose([stock,line])
+        assert 14370 < groove["volume"] < 14390
+        for invalid in [cut("hole",[1,2],pitch=[1,0,0]),cut("counterbore",[3,2,2,1]),
+                        dict(label,translate=[0,0,20]),dict(label,op="union",translate=[0,0,20]),
+                        dict(line,path=[[0,0,0],[0,0,0]])]:
+            assert (await client.call_tool("sculta_compose",dict(steps=[plate,invalid]))).isError
+        print("Machining, linear arrays, engraving, embossing and ball strokes passed")
 
 
 if __name__ == "__main__":
