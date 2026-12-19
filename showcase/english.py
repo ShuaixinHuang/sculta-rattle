@@ -1,9 +1,11 @@
-"""Six three-second cuts."""
+"""Eight cuts, each eight beats long."""
 shots = [
-    (0, "01   /   KITE", "Spread the wings", "Two shapes. Three machines.", "One shared mesh generator.", "SCULTA RATTLE    /    Rust dialect"),
-    (1, "02   /   BASTION", "Armor from a box", "Taper the top to make a frustum.", "Export both shapes to OBJ.", "Parts assembled in Python"),
-    (2, "03   /   PULSE", "1,130 parts passed", "All parts closed.", "6,780 outward-facing quads.", "Measured on the exported assemblies"),
-    (1, "04   /   MIGRATION", "Keep using rustc", "One geometry source.", "Shared tests for both build paths.", "Native Rattle build pending"),
-    (0, "05   /   RATTLE", "10× faster builds?", "Rattle’s debug build goal vs. Rust.", "No speedup measured here.", "Incremental build target   /   <100 ms"),
-    (2, "06   /   CONTRACTS", "From tests to proofs", "Next goal: prove edge pairing", "with Rattle contracts.", "github.com/ShuaixinHuang/sculta-rattle"),
+    (0,"01   /   KITE","Six machines","Two primitives. One mesh generator.","Start with a box and a frustum.","SCULTA RATTLE   /   Rust dialect"),
+    (3,"02   /   GRIP","Five fingers","Four fingers curl in sequence.","The thumb closes across the palm.","14 articulated segments"),
+    (4,"03   /   EMBER","A folding guard","Tapered plates fan out in pairs.","Each part keeps its shape.","OBJ parts   /   Python animation"),
+    (5,"04   /   SCARAB","Six legs, two teams","Three legs lift as three hold steady.","Then the groups switch.","Alternating tripod gait"),
+    (1,"05   /   BASTION","Keep using rustc","Two build paths share geometry tests.","The native Rattle build is pending.","src/main.rt   /   Rust dialect"),
+    (3,"06   /   GRIP","Inside the joints","Follow the knuckles as the fist opens.","Each segment pivots independently.","Motion test   /   Rigid parts"),
+    (2,"07   /   PULSE","2,245 parts passed","Every part is closed.","13,470 faces point outward.","Measured on exported OBJ assemblies"),
+    (0,"08   /   RATTLE","10× faster builds?","Rattle targets faster debug builds.","This project has no timing results yet.","10x vs. Rust   /   Toolchain goal"),
 ]

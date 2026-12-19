@@ -1,3 +1,5 @@
+import gear
+rigs = {}
 from frames import bastion, pulse
 import numpy as np
 from pathlib import Path
@@ -9,8 +11,8 @@ def mesh(name):
 b, f = mesh('box')
 r, _ = mesh('frustum')
 models = []
-for k, name in enumerate(['Kite', 'Bastion', 'Pulse']):
-    colors = np.array([[44, 56, 80], [190, 211, 230], [[20, 196, 180], [255, 127, 42], [151, 104, 250]][k], [161, 255, 249]])
+for k, name in enumerate(['Kite', 'Bastion', 'Pulse','Grip','Ember','Scarab']):
+    colors = np.array([[44, 56, 80], [190, 211, 230], [[20, 196, 180], [255, 127, 42], [151, 104, 250],[32,156,255],[245,52,90],[237,183,33]][k], [161, 255, 249]])
     parts = []
     mat = []
 
@@ -20,7 +22,9 @@ for k, name in enumerate(['Kite', 'Bastion', 'Pulse']):
         v[4:, :2] *= [t * 40 / 16, t * 30 / 10] if t != 1 else 1
         parts.append(v @ np.array([[cos(ang), 0, -sin(ang)], [0, 1, 0], [sin(ang), 0, cos(ang)]]) + [x, y, z])
         mat.append(c)
-    if k == 1:
+    if k >= 3:
+        rigs[k] = gear.build(P,k)
+    elif k == 1:
         bastion(P)
     elif k == 2:
         pulse(P)
@@ -54,6 +58,8 @@ for k, name in enumerate(['Kite', 'Bastion', 'Pulse']):
             L(2, 0, 6.54, 1.48, 1.7, 1.1, 2, 0.75)
             L(2, 0, 5.47, 0.84, 1, 1.51, 0, 1, 0.18)
             L(2.22, -0.19, 4.31, 1.01, 1.27, 1.45, 1, 1.19)
+            L(1.72,-.37,3.45,.23,.48,.49,0,1,.42)
+            L(1.69,-.62,3.28,.22,.38,.29,1,1,-.37)
             for j in range(3):
                 L(2.22, -0.89, 4.12 + j * 0.23, 0.79, 0.15, 0.11, 2)
             for j in range(4):

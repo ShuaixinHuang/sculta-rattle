@@ -16,7 +16,11 @@ def pose(vertices, model, shot, u):
         relative[..., b] = p*sin(angle) + q*cos(angle)
         out[mask] = relative + pivot
 
-    if model == 2:
+    if model >= 3:
+        from models import rigs
+        from gear import articulate
+        articulate(out, rigs[model], model, u, turn)
+    elif model == 2:
         radius = np.hypot(x,z-4.6)
         turn(radius > 3.2, [0,0,0], (0,2), 2*pi*u)
         turn((radius > 1.35) & (radius < 3.2), [0,0,0], (0,2), -pi*(u+beat*.32))

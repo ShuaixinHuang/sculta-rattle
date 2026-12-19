@@ -4,9 +4,9 @@ import wave
 
 def music():
     sr = 44100
-    mix = np.zeros(18*sr)
+    mix = np.zeros(24*sr)
     rng = np.random.default_rng(43)
-    for n in range(192):
+    for n in range(256):
         start = round(n*sr*3/32)
         t = np.arange(min(sr//2,len(mix)-start))/sr
         sound = rng.normal(size=len(t))*.055*np.exp(-t*130)
@@ -15,7 +15,7 @@ def music():
         if n%8 == 4:
             sound += .22*rng.normal(size=len(t))*np.exp(-23*t)
         if n%8 in (0,3,6):
-            freq = [55,55,65.41,49,73.42,65.41][n//32]
+            freq = [55,55,65.41,49,73.42,65.41,82.41,55][n//32]
             sound += .31*np.tanh(2*np.sin(2*np.pi*freq*t))*np.exp(-12*t)*(1-np.exp(-240*t))
         if n%8 in (2,5,7):
             freq = [440,660,880,523.25,659.25,392,587,784][(n//2)%8]

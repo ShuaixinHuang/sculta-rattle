@@ -34,7 +34,18 @@ if __name__ == "__main__":
             moved = pose(vertices, k, k, u)
             np.testing.assert_allclose(np.linalg.norm(moved - moved[:, :1], axis=2),
                                        rest, atol=1e-10)
-            if u == .5:
+            if u == (0 if k==4 else .5):
                 assert np.max(np.abs(moved - vertices)) > 1
                 assert np.any(np.all(moved == vertices, axis=(1,2)))
         print(name, "motion checks passed")
+
+    from models import rigs
+    hand = models[3][0]
+    opened = pose(hand, 3, 1, 0)
+    closed = pose(hand, 3, 1, .5)
+    assert set(rigs[3]) == set(range(-1, 14))
+    for joint in range(14):
+        selected = rigs[3] == joint
+        assert np.linalg.norm(closed[selected] - opened[selected]) > .1
+    np.testing.assert_allclose(opened[rigs[3] < 0], closed[rigs[3] < 0])
+    print("All 14 finger segments move with a stable palm")

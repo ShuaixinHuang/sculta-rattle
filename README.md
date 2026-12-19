@@ -2,7 +2,14 @@
 
 Generate closed, Z-up meshes from dimensions on the command line. Version 0.1.0 includes a box and a rectangular frustum. Both export Wavefront OBJ with eight vertices, six outward-facing quads and named face groups.
 
-![Sculta Rattle in action — Kite, Bastion and Pulse. Complete 18-second silent loop.](showcase/demo.webp)
+![Sculta Rattle in action — six articulated designs. Full 24-second silent loop.](showcase/demo.webp)
+
+<details>
+<summary>中文演示 · 24 秒</summary>
+
+![六款机械装备中文演示](showcase/demo-zh.webp)
+
+</details>
 
 ## Build and run
 
@@ -47,7 +54,18 @@ GPL-3.0-or-later. See [LICENSE](LICENSE) and [source attribution](NOTICE.md).
 [Model generator](showcase/models.py) · [Renderer](showcase/render.py)
 
 The port extends the original Rust box routine with a shared frustum path and CLI.
-The three machines are assembled from the two example meshes. Kite deploys its wings, Bastion turns a twin-barrel turret on a tracked chassis, and Pulse spins concentric rotors in opposite directions.
+The six designs use only the two example meshes.
+
+| Model | Parts | Motion |
+| --- | ---: | --- |
+| Kite | 398 | Wing deployment and arm lift |
+| Grip | 401 | Four three-segment fingers and a two-segment thumb curl into a fist |
+| Ember | 360 | A two-sided guard unfolds around the blade |
+| Scarab | 350 | Two sets of three legs alternate |
+| Bastion | 370 | Turret swivel and barrel recoil |
+| Pulse | 366 | Opposing rotor spins |
+
+
 The Python showcase scales, rotates and places each part. It does not execute
 a native Rattle binary or prove geometry properties.
 
@@ -59,10 +77,12 @@ Debian fonts-noto-cjk and fonts-dejavu-core in the default system locations.
 make showcase-test    # regenerate build/*.obj and *.mtl, check exported faces
 make showcase-video     # English MP4 with original music
 make showcase-video-zh  # Chinese MP4
-python3 showcase/preview.py  # README animation from the English MP4
+python3 showcase/preview.py  # README loops from both films
+python3 showcase/pack.py     # OBJ/MTL archive including open and closed hands
 ```
 
-Kite (394 parts), Bastion (370) and Pulse (366) have 6,780 quads total.
+The six assemblies have 2,245 parts and 13,470 quads total.
+The motion tests check all 14 finger segments and the stationary palm.
 Tests verify indices, reverse edge pairs and outward winding per convex part.
 Parts may intersect. This is not a watertight union or a printability test.
 The renderer uses a software depth buffer and screen-space shading.
