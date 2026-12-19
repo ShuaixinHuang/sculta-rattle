@@ -14,7 +14,7 @@ test: $(BIN)
 	python3 tests/geometry.py $(BIN)
 
 TOOLCHAIN := bash tools/rattle-toolchain.sh
-export RATTLE_DIR RATTLE_CACHE RATTLE_SOURCE
+export RATTLE_DIR RATTLE_CACHE RATTLE_SOURCE RATTLE_LIBS
 .PHONY: compiler-doctor compiler-source compiler native-check
 compiler-doctor:
 	@$(TOOLCHAIN) doctor
@@ -33,6 +33,9 @@ EMBEDDED := $(if $(strip $(RATTLE_DIR)),,$(wildcard vendor/rattle))
 ifneq ($(EMBEDDED),)
 native:
 	bash tools/embedded.sh native
+else ifeq ($(RATTLE_LIBS),source)
+native: compiler
+	bash tools/embedded.sh source
 else
 native: compiler
 	mkdir -p build
@@ -48,6 +51,13 @@ native-test: native
 
 native-check: test native-test
 	python3 tests/compare_cli.py $(BIN) build/sculta-rattle-native --rounds 2
+
+.PHONY: cli-musl
+cli-musl: src/main.rt
+	mkdir -p build
+	sed '1{/^#!\[dialect(Rust)\][[:space:]]*$$/d;}' $< > build/compat.rs
+	rustc --target x86_64-unknown-linux-musl --edition=2021 -D warnings -O -C strip=symbols -C linker=rust-lld build/compat.rs -o build/sculta-rattle-musl
+	python3 tests/geometry.py build/sculta-rattle-musl
 
 clean:
 	rm -rf build

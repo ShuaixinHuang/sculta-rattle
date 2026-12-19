@@ -7,7 +7,10 @@ import json
 from mcp.types import CallToolResult, TextContent, ImageContent
 from mesh_ops import arrays, render_views, repair_mesh, simplify_mesh
 from section_export import section_bytes
+from assembly import Axis, Instance, place, check_pairs, layout, export_geometry, bill
+import mechanical
 import argparse
+from array import array
 from itertools import product
 from functools import lru_cache
 import math
@@ -202,49 +205,76 @@ class PartResult(ModelResult):
     volume: float
 
 
-def model_path(name, max_bytes):
+def read_model(name, limit=500000, *, analysis=False):
+    """Return contiguous XYZ and triangle arrays, enforcing the caller's budget early."""
     if not name or Path(name).name != name or Path(name).suffix.lower() not in (".obj", ".stl"):
         raise ValueError("Use an OBJ or binary STL basename in the output directory")
     path = OUTPUT / name
+    max_bytes = 84+50*limit if analysis and path.suffix.lower()==".stl" else 16*1024**2
     if path.is_symlink() or not path.is_file() or path.stat().st_size > max_bytes:
         raise ValueError(f"Expected a regular model file up to {max_bytes} bytes")
-    return path
+    with path.open("rb") as stream:
+        if path.suffix.lower() == ".stl":
+            return read_stl(stream, limit, max_bytes)
+        return read_obj(stream, limit)
 
 
-def read_model(name):
-    path = model_path(name, 16*1024**2)
-    data = path.read_bytes()
-    if path.suffix.lower() == ".stl":
-        if len(data) < 84 or len(data) != 84 + 50*struct.unpack_from("<I",data,80)[0]:
-            raise ValueError("Invalid binary STL")
-        index, faces = {}, []
-        for record in struct.iter_unpack("<12x9f2x", memoryview(data)[84:]):
-            if not all(map(math.isfinite,record)):
-                raise ValueError("Non-finite STL coordinates")
-            faces.append([index.setdefault(record[i:i+3],len(index)) for i in (0,3,6)])
-        return list(index), faces
-    vertices, faces = [], []
-    for line in data.splitlines():
-        fields = line.split(b"#",1)[0].split()
+def read_stl(stream, limit, max_bytes):
+    header = stream.read(84)
+    if len(header) != 84:
+        raise ValueError("Invalid binary STL header")
+    count = struct.unpack_from("<I",header,80)[0]
+    if not 1 <= count <= limit or 84 + 50*count > max_bytes:
+        raise ValueError(f"Expected 1 to {limit} triangles within the file limit")
+    records = np.dtype([("normal","<3f4"),("corners","<9f4"),("attribute","<u2")])
+    data = np.fromfile(stream, dtype=records, count=count)
+    if len(data) != count or stream.read(1):
+        raise ValueError("Invalid binary STL length")
+    xyz = data["corners"].copy().reshape(-1,3)
+    del data
+    if not np.isfinite(xyz).all() or np.max(np.abs(xyz)) > 1e15:
+        raise ValueError("Invalid or excessive STL coordinates")
+    # Match exact triples as 12-byte keys. Canonicalize signed zero before
+    # comparing bytes and keep first-seen vertex order for downstream tools.
+    xyz[xyz == 0] = 0
+    _, first, inverse = np.unique(xyz.view("V12").ravel(),return_index=True,return_inverse=True)
+    order = first.argsort()
+    remap = np.empty_like(order)
+    remap[order] = np.arange(len(order))
+    return xyz[first[order]].astype(np.float64), remap[inverse.reshape(-1,3)]
+
+
+def read_obj(stream, limit):
+    coords, indices = array("d"), array("q")
+    for line in stream:
+        fields = line.split(b"#",1)[0].split(None, 5)
         if not fields:
             continue
         tag, *values = fields
         if tag == b"v":
-            if len(values) != 3:
-                raise ValueError("Expected XYZ coordinates")
+            if len(values) != 3 or len(coords) >= 3*500000:
+                raise ValueError("Expected XYZ coordinates and at most 500000 vertices")
             point = tuple(map(float,values))
-            if not all(map(math.isfinite, point)):
-                raise ValueError("Non-finite OBJ coordinates")
-            vertices.append(point)
+            if not all(math.isfinite(x) and abs(x)<=1e15 for x in point):
+                raise ValueError("Invalid or excessive OBJ coordinates")
+            coords.extend(point)
         elif tag == b"f":
-            ids = [int(x.split(b"/")[0]) for x in values]
-            face = [i-1 if i>0 else len(vertices)+i for i in ids]
-            if len(face) not in (3,4) or min(face)<0 or max(face)>=len(vertices):
-                raise ValueError("Expected triangles or convex quads with valid indices")
-            faces.append(face)
-        if len(vertices)>500000 or len(faces)>500000:
-            raise ValueError("Model too large")
-    return vertices, faces
+            if len(values) not in (3,4):
+                raise ValueError("Expected triangles or convex quads")
+            if len(indices)//3 + len(values)-2 > limit:
+                raise ValueError(f"Expected at most {limit} triangles")
+            n = len(coords)//3
+            ids = [int(x.split(b"/",1)[0]) for x in values]
+            face = [i-1 if i>0 else n+i for i in ids]
+            if min(face)<0 or max(face)>=n:
+                raise ValueError("Invalid OBJ vertex index")
+            indices.extend(face[:3])
+            if len(face)==4:
+                indices.extend((face[0],face[2],face[3]))
+    if not indices:
+        raise ValueError("Empty OBJ")
+    return (np.frombuffer(coords,dtype=np.float64).reshape(-1,3),
+            np.frombuffer(indices,dtype=np.int64).reshape(-1,3))
 
 
 class Inspection(BaseModel):
@@ -269,42 +299,26 @@ class Inspection(BaseModel):
 
 def analysis_mesh(filename):
     """Read up to 500k triangles. Preserve OBJ indices and weld exact STL positions."""
-    if Path(filename).suffix.lower() != ".stl":
-        return arrays(*read_model(filename), limit=500000)
-    path = model_path(filename, 84 + 50*500000)
-    with path.open("rb") as stream:
-        header = stream.read(84)
-        if len(header) != 84:
-            raise ValueError("Missing binary STL header")
-        count = struct.unpack_from("<I", header, 80)[0]
-        if not 1 <= count <= 500000:
-            raise ValueError("Expected 1 to 500000 STL triangles")
-        records = np.fromfile(stream, dtype=np.dtype([
-            ("normal", "<f4", 3), ("xyz", "<f4", (3, 3)), ("attr", "<u2")
-        ]), count=count)
-        if len(records) != count or stream.read(1):
-            raise ValueError("Invalid binary STL length")
-    xyz = records["xyz"].reshape(-1, 3)
-    if not np.isfinite(xyz).all() or np.max(np.abs(xyz)) > 1e15:
-        raise ValueError("Invalid or excessive coordinates")
-    points, ids = np.unique(xyz, axis=0, return_inverse=True)
-    return np.ascontiguousarray(points, dtype=np.float64), ids.reshape(-1, 3).astype(np.int64)
+    return read_model(filename, analysis=True)
 
 
 def edge_counts(triangles, vertex_count):
-    # Encode undirected edges in one integer each. Sum the direction signs
-    # for each unique edge to detect neighbors traversing it the same way.
-    a = triangles.reshape(-1)
-    b = triangles[:, [1, 2, 0]].reshape(-1)
-    keys = np.minimum(a, b) * vertex_count + np.maximum(a, b)
-    order = keys.argsort()
-    keys = keys[order]
-    start = np.r_[0, np.flatnonzero(keys[1:] != keys[:-1]) + 1]
-    counts = np.diff(np.r_[start, len(keys)])
-    balance = np.add.reduceat(np.where(a < b, 1, -1)[order], start)
+    # Pack direction into bit zero so a single in-place sort groups edges.
+    # All callers use signed int64 indices within the mesh vertex budget.
+    keys = np.empty((3,len(triangles)), dtype=np.int64)
+    for i in range(3):
+        a, b = triangles[:,i], triangles[:,(i+1)%3]
+        keys[i] = 2*(np.minimum(a,b)*vertex_count + np.maximum(a,b)) + (a<b)
+    keys = keys.ravel()
+    keys.sort()
+    direction = (keys & 1).astype(np.uint8)
+    keys >>= 1
+    starts = np.r_[0, np.flatnonzero(keys[1:] != keys[:-1])+1]
+    counts = np.diff(np.r_[starts, len(keys)])
+    pairs = starts[counts == 2]
     return (int(np.count_nonzero(counts == 1)),
             int(np.count_nonzero(counts > 2)),
-            int(np.count_nonzero((counts == 2) & (balance != 0))))
+            int(np.count_nonzero(direction[pairs] == direction[pairs+1])))
 
 
 @server.tool()
@@ -570,14 +584,10 @@ def make_primitive(shape, dimensions, segments):
     if shape in ("torus","sphere"):
         args.append(max(4,segments//2))
     vertices, faces, _ = geometry(shape,*args)
-    return from_mesh(vertices,faces)
+    return from_mesh(*arrays(vertices,faces,limit=500000))
 
 
-def from_mesh(vertices, faces):
-    triangles = [(f[0],f[i],f[i+1]) for f in faces for i in range(1,len(f)-1)]
-    points = np.asarray(vertices,dtype=np.float64)
-    if not triangles or len(triangles)>500000 or not np.isfinite(points).all():
-        raise ValueError("Expected finite geometry up to 500000 triangles")
+def from_mesh(points, triangles):
     solid = md.Manifold(md.Mesh64(points,np.asarray(triangles,dtype=np.uint64)))
     check_solid(solid)
     return solid
@@ -812,7 +822,7 @@ def sculta_repair(filename: str, fill_small_holes: bool = False, format: Format 
     """Repair a single shell in the output folder. Weld exact positions, remove duplicate
     and zero-area triangles, fix winding. Opt in to closing triangular and quad openings.
     Save a new file only if the solid check passes. Up to 100000 input triangles."""
-    p, f = arrays(*read_model(filename))
+    p, f = read_model(filename, limit=100000)
     points, faces, patches = repair_mesh(p, f, fill_small_holes)
     return save_processed("repaired", format, points, faces, len(f), patches)
 
@@ -849,9 +859,63 @@ def sculta_render(filename: str, view_size: Annotated[int, Field(ge=128, le=768)
     ] + ([TextContent(type="text", text=json.dumps(report))] if report else []))
 
 
+@server.tool()
+def sculta_assemble(parts: Annotated[list[Instance], Field(min_length=2, max_length=16)],
+                    explode_axis: Axis = "z",
+                    explode_gap: Annotated[float, Field(gt=0, le=1e12, allow_inf_nan=False)] = 5,
+                    contact_tolerance: Annotated[float, Field(ge=0, le=1e6, allow_inf_nan=False)] = 1e-6
+                    ) -> CallToolResult:
+    """Place named OBJ or binary STL solids from the output folder and check each pair.
+    Rotate in degrees, center on an earlier mate_to or align outside its bounding face
+    (+x, -x, +y, -y, +z, -z), then offset in world units. Without mate_to keep
+    the rotated origin. Return a grouped OBJ, CSV bill of materials and exploded PNG.
+    Contact includes gaps within tolerance. Positive intersection volume takes priority.
+    Limit 100000 triangles including repeats. No moving joints or Boolean union.
+    """
+    placed = place(parts, lambda name: validate_mesh(*analysis_mesh(name)))
+    pairs = check_pairs(placed, contact_tolerance)
+    shifts = layout(placed, explode_axis, explode_gap)
+    obj, points, triangles = export_geometry(placed, shifts)
+    png = render_views(points, triangles, 320)
+    payload = {
+        "instances": [dict(name=name, filename=value["item"].filename,
+                           rotate_deg=value["item"].rotate_deg, translation=value["translation"],
+                           bounds=value["bounds"].tolist(), exploded_shift=shifts[name].tolist())
+                      for name, value in placed.items()],
+        "pairs": pairs,
+        "contact_tolerance": contact_tolerance,
+        "interferences": sum(pair["status"] == "interference" for pair in pairs),
+    }
+    paths = {}
+    try:
+        for key, ext, data in [("assembly", "obj", obj), ("bom", "csv", bill(parts)),
+                               ("exploded", "png", png)]:
+            paths[key] = write_output(key, ext, data)
+    except Exception:
+        for path in paths.values():
+            Path(path).unlink(missing_ok=True)
+        raise
+    payload.update(paths)
+    return CallToolResult(structuredContent=payload, content=[
+        TextContent(type="text", text=json.dumps(payload)),
+        ImageContent(type="image", mimeType="image/png", data=base64.b64encode(png).decode("ascii")),
+    ])
+
+
+def export_component(name, fmt, solid, **metadata):
+    check_solid(solid)
+    mesh = solid.to_mesh64()
+    points = np.asarray(mesh.vert_properties[:, :3], dtype=np.float64)
+    faces = np.asarray(mesh.tri_verts, dtype=np.int64)
+    saved = save_processed(name, fmt, points, faces, len(faces))
+    return {**saved.model_dump(include=set(ModelResult.model_fields) | {"volume"}), **metadata}
+
+
+mechanical.register(server, make_primitive, export_component)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--output-dir", type=Path, default=OUTPUT)
     OUTPUT = parser.parse_args().output_dir.resolve()
     server.run(transport="stdio")
-

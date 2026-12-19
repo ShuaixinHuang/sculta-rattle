@@ -235,6 +235,32 @@ async def exercise(folder):
         assert (await client.call_tool("sculta_inspect",dict(filename=bad.name))).isError
         print("STL precision guard, OBJ fallback and invalid coordinates passed")
         print("Repair, volume-guarded simplification and MCP PNG feedback passed")
+        # One MCP session with simultaneous inspection requests, including
+        # a failed request, must not mix results or leave files behind.
+        quad = folder/"negative.obj"
+        quad.write_text("v 0 0 0\nv 2 0 0\nv 2 3 0\nv 0 3 0\nf -4/1 -3/2 -2/3 -1/4 # quad\n")
+        signed = folder/"signed.stl"
+        signed.write_bytes(bytes(80)+struct.pack("<I",2)+
+            struct.pack("<12fH",0,0,1,0,0,0,2,0,0,2,3,0,0)+
+            struct.pack("<12fH",0,0,1,-0.,0,0,2,3,-0.,0,3,0,0))
+        invalid = folder/"truncated.stl"
+        invalid.write_bytes(signed.read_bytes()[:-1])
+        before = set(folder.iterdir())
+        reports = await asyncio.gather(*(client.call_tool("sculta_inspect",dict(filename=f.name))
+                                        for f in (quad,signed,invalid,source)*2))
+        for i,reply in enumerate(reports):
+            if i%4 == 2:
+                assert reply.isError
+            else:
+                assert not reply.isError, reply.content
+                info = reply.structuredContent
+                if i%4 == 3:
+                    assert info["solid_check_passed"]
+                else:
+                    assert (info["vertices"], info["triangles"], info["surface_area"]) == (4,2,6)
+                    assert info["boundary_edges"] == 4 and info["winding_conflicts"] == 0
+        assert before == set(folder.iterdir())
+        print("Concurrent requests, signed zero, negative indices and truncated input passed")
         measured = await invoke("render", filename=Path(fixed["path"]).name,
                                 expected_xyz=[1, 1, 1], view_size=128)
         assert measured.structuredContent["dimensions_match"]
@@ -293,9 +319,82 @@ async def exercise(folder):
             assert (await client.call_tool("sculta_section", args)).isError
         assert set(folder.iterdir()) == before
         print("XYZ sections, annular net area, inner perimeter, SVG and DXF passed")
+        import csv
+        base_part = dict(name="base", filename=block_name)
+        def mounted(name, **kwargs):
+            return dict(name=name, filename=block_name, mate_to="base", **kwargs)
+        prior = Path(block["path"]).read_bytes()
+        arrangement = await invoke("assemble", parts=[
+            base_part, mounted("cap", placement="+z"), mounted("left", placement="-x", offset=[-2,0,0]),
+            mounted("bottom", placement="-z", offset=[0,0,1])])
+        report = arrangement.structuredContent
+        pairs = {(p["first"],p["second"]):p for p in report["pairs"]}
+        assert len(pairs)==6 and report["interferences"] == 1
+        assert pairs["base","cap"]["status"] == "contact"
+        assert pairs["base","left"]["status"] == "separate"
+        assert math.isclose(pairs["base","bottom"]["overlap_volume"], 40*24)
+        assert report["instances"][1]["translation"] == [0,0,12]
+        assert Path(report["assembly"]).read_text().count("o ") == 4
+        with Path(report["bom"]).open(encoding="utf-8-sig", newline="") as stream:
+            assert list(csv.reader(stream))[1:] == [[block_name, "4", "base cap left bottom"]]
+        assert Path(report["exploded"]).read_bytes() == base64.b64decode(arrangement.content[1].data)
+        assert Image.open(BytesIO(base64.b64decode(arrangement.content[1].data))).size == (640,640)
+        assert Path(block["path"]).read_bytes() == prior
+        shaft = (await invoke("cylinder", radius=5, height=20)).structuredContent
+        concentric = await invoke("assemble", parts=[
+            dict(name="pipe", filename=tube_path.name),
+            dict(name="shaft", filename=Path(shaft["path"]).name, mate_to="pipe")])
+        assert concentric.structuredContent["pairs"][0]["status"] == "separate"
+        near = await invoke("assemble", contact_tolerance=.01, parts=[
+            base_part, mounted("top", placement="+z", rotate_deg=[90,0,0], offset=[0,0,.005])])
+        assert near.structuredContent["pairs"][0]["status"] == "contact"
+        before = set(folder.iterdir())
+        for items in [[base_part,base_part], [mounted("bad"),base_part],
+                      [base_part, dict(name="b",filename="../bad.obj")]]:
+            assert (await client.call_tool("sculta_assemble",dict(parts=items))).isError
+        assert set(folder.iterdir()) == before
+        print("Assembly contact, clearance, interference, OBJ, BOM and exploded views passed")
+        mechanical_cases = [
+            ("gear", dict(teeth=24,module=2,width=8,bore=10)),
+            ("fastener", dict(kind="bolt",diameter=8,length=30,outer=13)),
+            ("fastener", dict(kind="nut",diameter=8,length=6,outer=13)),
+            ("fastener", dict(kind="washer",diameter=8.4,length=1.6,outer=16,format="stl")),
+            ("flange", dict(outer=80,bore=20,thickness=8,bolt_circle=60,hole_diameter=6,holes=6)),
+            ("coupling", dict(outer=24,length=35,bore_a=10,bore_b=12)),
+            ("spring", dict(mean_diameter=20,wire=2,pitch=5,turns=6)),
+            ("bearing", dict(outer=32,bore=12,width=10,balls=8)),
+        ]
+        for tool, kwargs in mechanical_cases:
+            print("Testing", tool, kwargs.get("kind",""), flush=True)
+            result = (await invoke(tool, **kwargs)).structuredContent
+            name = Path(result["path"]).name
+            check = await inspect(name)
+            assert check["solid_check_passed"] and check["volume"] > 0
+            if tool == "gear":
+                assert result["pitch_diameter"] == 48 and result["outside_diameter"] == 52
+                assert math.isclose(check["dimensions_xyz"][0],52,abs_tol=1e-6)
+            if tool == "flange":
+                cut = (await invoke("section", filename=name, offset=0)).structuredContent
+                assert cut["contours"] == 8 and len(result["hole_centers"]) == 6
+            if tool == "spring":
+                assert math.isclose(check["dimensions_xyz"][2],32)
+        gearset = (await invoke("planetary",module=1,width=6,sun_bore=5,planet_bore=4)).structuredContent
+        assert gearset["ring_teeth"] == 60 and gearset["nominal_ratio"] == 3.5
+        assert len(gearset["models"]) == 3 and len(gearset["parts"]) == 5
+        assembly = (await invoke("assemble",parts=gearset["parts"])).structuredContent
+        assert assembly["interferences"] == 0, assembly["pairs"]
+        before = set(folder.iterdir())
+        for tool, kwargs in [
+            ("planetary",dict(module=1,width=4,planets=5)),
+            ("gear",dict(teeth=24,module=1,width=2,bore=22)),
+            ("spring",dict(mean_diameter=8,wire=2,pitch=1,turns=2)),
+            ("flange",dict(outer=30,bore=10,thickness=4,bolt_circle=28,hole_diameter=5,holes=6)),
+        ]:
+            assert (await client.call_tool("sculta_"+tool,kwargs)).isError
+        assert set(folder.iterdir()) == before
+        print("Mechanical parts, flange contours and planetary assembly passed")
 
 
 if __name__ == "__main__":
     with TemporaryDirectory() as folder:
         asyncio.run(exercise(Path(folder).resolve()))
-

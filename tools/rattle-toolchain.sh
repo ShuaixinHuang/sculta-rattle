@@ -30,7 +30,12 @@ if [[ "$mode" != source ]]; then
     [[ $(uname -sm) == "Linux x86_64" ]] || fail "Requires x86-64 Linux"
     grep -qw avx2 /proc/cpuinfo || fail "Requires AVX2"
     missing=()
-    commands=(gcc bazel)
+    commands=(gcc)
+    case ${RATTLE_LIBS:-bazel} in
+        bazel) commands+=(bazel) ;;
+        source) ;;
+        *) fail "RATTLE_LIBS must be bazel or source" ;;
+    esac
     if ! ready; then
         commands+=(git rustup cargo flock)
         (( BASH_VERSINFO[0] > 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] >= 4) )) ||

@@ -42,6 +42,50 @@ The corresponding call is `sculta_pipe` with `{"outer_radius":12,"inner_radius":
 Other tools: `sculta_box`, `sculta_frustum`, `sculta_cylinder`, `sculta_cone`, `sculta_sphere`, `sculta_torus`, `sculta_revolve`.
 All eight save unique local files (OBJ by default, binary STL on request) and return the path, byte size, XYZ extents and mesh counts. Output defaults to `build/models`. Units are chosen by the caller. Open the saved path in Studio for preview. The server can also edit local solids using the following tool.
 
+#### 参数化机械零件 · Mechanical parts
+
+> 生成模数 1、齿宽 6 的行星齿轮组。太阳轮 24 齿，行星轮 18 齿，共 3 个。把返回的 parts 交给 sculta_assemble，检查静态干涉并输出爆炸图和零件清单。
+
+Each tool accepts `format` (OBJ by default, or STL). Use one length unit throughout. All bores are diameters. These are reference meshes for layout and fit studies. No manufacturing tolerances, strength ratings or standards compliance are implied.
+
+| Tool | Example inputs |
+| --- | --- |
+| `sculta_gear` | `{"teeth":24,"module":2,"width":8,"bore":10}` |
+| `sculta_planetary` | `{"module":1,"width":6,"sun_teeth":24,"planet_teeth":18,"planets":3}` |
+| `sculta_fastener` | `{"kind":"bolt","diameter":8,"length":30,"outer":13}` |
+| `sculta_flange` | `{"outer":80,"bore":20,"thickness":8,"bolt_circle":60,"hole_diameter":6,"holes":6}` |
+| `sculta_coupling` | `{"outer":24,"length":35,"bore_a":10,"bore_b":12}` |
+| `sculta_spring` | `{"mean_diameter":20,"wire":2,"pitch":5,"turns":6}` |
+| `sculta_bearing` | `{"outer":32,"bore":12,"width":10,"balls":8}` |
+
+- The 20° spur gear uses sampled involute flanks and simplified roots. Planetary output includes sun, planet and ring files. Pass the returned `parts` directly to `sculta_assemble`. The example gives a 60-tooth ring and a nominal 3.5:1 ratio with fixed ring, sun input and carrier output. No carrier, shafts or motion simulation are included. A static check cannot establish clearance throughout rotation.
+- Fastener kinds are `bolt`, `nut` and `washer`. Specify shank diameter and length for bolts or through-hole diameter and thickness for nuts and washers. Outer is hex width across flats or washer diameter. Bolt head height is 0.65 times shank diameter. Threads are omitted.
+- The bearing uses separate balls and straight rings without a cage or grooves. The spring has open coils and flat section caps. Flanges return hole centers for placing fasteners.
+
+#### 装配、干涉检测与零件清单 · Static assemblies
+
+> 将底座与两个端盖装配，端盖分别贴合上下表面。检查是否互相穿透，导出装配 OBJ、爆炸图和 BOM。
+
+Call `sculta_assemble` with closed model basenames from the output folder. Replace the example names with your saved files.
+
+```json
+{
+  "parts": [
+    {"name":"base","filename":"housing.obj"},
+    {"name":"top","filename":"cap.stl","mate_to":"base","placement":"+z"},
+    {"name":"bottom","filename":"cap.stl","mate_to":"base","placement":"-z","rotate_deg":[180,0,0]}
+  ],
+  "explode_axis":"z",
+  "explode_gap":5,
+  "contact_tolerance":0.001
+}
+```
+
+- Each instance needs a unique ASCII identifier. Rotate about the origin in XYZ degrees. With `mate_to`, align bounding-box centers or place outside an earlier part’s ±X, ±Y or ±Z bounding face. Apply `offset` in world coordinates last. These are static placements, not joint constraints.
+- Pair checks use the assembled positions. Positive intersection volume reports `interference`. Touching or a gap within tolerance reports `contact`. Other pairs report `separate`. Always choose a tolerance appropriate for the mesh resolution and model units.
+- The OBJ keeps named objects in place. The CSV groups identical source filenames. Only the four-view PNG moves parts apart, ordered by center along the explosion axis. The response includes per-instance translations, preview shifts, pair classifications, overlap volumes and all three paths.
+- Limits: 2–16 instances, 100,000 triangles including repeats. Inputs stay unchanged. Interference volumes are mesh estimates, not manufacturing clearance guarantees.
+
 #### 截面测量与矢量导出 · Cross sections
 
 > 用 sculta_section 在管件 Z=0 处切片，测量扣除内孔后的净面积和内外轮廓总长，导出 DXF。
@@ -93,6 +137,8 @@ Call `sculta_inspect` with a basename in the configured output directory. For ex
 The box has surface area **3456** square units and volume **11520** cubic units. Check `solid_check_passed` and `dimensions_match` separately. Bounds use referenced vertices and deviations are measured minus expected. Omit `expected_xyz` to skip the dimension comparison. Measurements describe the tessellated mesh.
 
 The inspector reports open edges, edges shared by more than two triangles, inconsistent winding and zero-area triangles. A failed solid check returns null volume. OBJ connectivity uses vertex indices and binary STL uses exact coordinate matches. These checks do not certify printability or rule out self-intersections. Read-only, up to 500,000 triangles. OBJ up to 16 MiB or binary STL up to 25,000,084 bytes.
+
+大模型检查压测（Linux） · After building the CLI and installing MCP dependencies, run `python3 tests/bench_inspect.py --parallel`. Each worker checks a 262,144-triangle torus. The script reports three fresh-process runs per format (inspection milliseconds excluding imports, peak process RSS in MiB, volume), then checks four concurrent processes. Omit `--parallel` on memory-limited hosts. Existing per-file limits still apply.
 
 #### 组合建模与编辑 · AI solid editing
 
@@ -420,6 +466,10 @@ The renderer uses a software depth buffer and screen-space shading.
 <a name="migration"></a>
 
 ## 内置编译器 · Embedded compiler
+
+可用 `make cli-musl` 构建并测试 Linux x86-64 静态兼容版，需要 rustup 安装 x86_64-unknown-linux-musl 目标。这个目标使用 rustc。
+
+If Bazel cannot reach its registry, try `make compiler-pack RATTLE_LIBS=source`. This experimental mode packages the native compiler with seven standard library source trees. Each offline build recompiles those libraries. It still requires the initial Cargo bootstrap. The default pack uses precompiled Bazel libraries.
 
 源码开发包自带 `vendor/rattle-source.pack`。解压后运行 `make compiler-source` 可离线还原固定版本的完整上游源码。首次自举仍需 Rust 工具链、Bazelisk 和依赖下载。普通 Git 检出不含大文件，默认从上游下载。
 
