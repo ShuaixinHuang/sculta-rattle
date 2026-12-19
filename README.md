@@ -1,42 +1,174 @@
-# Sculta Rattle · Rust → Rattle
+<h1 align="center"><img src="showcase/identity.svg" width="100%" alt="Sculta Rattle · Rust → Rattle · OBJ"></h1>
 
-### 中文宣传片　·　60 秒静音循环　·　[1080p 有声版](https://raw.githubusercontent.com/ShuaixinHuang/sculta-rattle/main/showcase/promo/Sculta-Rattle-Promo-ZH.mp4)
+<p align="center">
+  <strong>一份几何源码，两条编译路径。</strong> 复用 Rust 代码，逐个函数迁移到 Rattle，生成可直接使用的 OBJ 网格。<br>
+  <strong>One geometry kernel, two build paths.</strong> Reuse Rust code, migrate one function at a time and export OBJ meshes.
+</p>
 
-![Sculta Rattle 中文宣传片，展示十二段模型动画、渐进迁移与盒体性能对比](showcase/promo/Sculta-Rattle-Promo-ZH.webp)
+<p align="center">
+  <a href="#films">宣传片 · Films</a>　/　<a href="#build-and-run">快速开始 · Quick start</a>　/　<a href="#box-benchmarks">性能 · Benchmarks</a>　/　<a href="#gallery">模型 · Gallery</a>　/　<a href="#migration">迁移 · Migration</a>
+</p>
 
-### English trailer　·　60 s silent loop　·　[1080p with sound](https://raw.githubusercontent.com/ShuaixinHuang/sculta-rattle/main/showcase/promo/Sculta-Rattle-Promo-EN.mp4)
+| **28.1×** | **−14.9%** | **10/10** |
+| :---: | :---: | :---: |
+| 盒体生成吞吐量<br>Box throughput | OBJ 批量导出耗时<br>Batch export time | 输出逐字节一致<br>Byte-identical runs |
 
-![Sculta Rattle trailer featuring twelve animations, incremental migration and box benchmarks](showcase/promo/Sculta-Rattle-Promo-EN.webp)
+<p align="center"><sub>Sculta Rattle vs. Sculta 原版 · Original Sculta　/　<a href="benchmarks/box/summary.csv">10 轮中位数 · Median of 10 runs</a></sub></p>
 
-**一份源码，两条编译路径。** 用 Rattle 的 Rust 方言逐个函数迁移几何内核，保留现有的 Rust 类型、循环和测试。修改一次 [`src/main.rt`](src/main.rt)，无需同步维护第二份实现。
+<a name="films"></a>
 
-**One source, two compiler paths.** Rattle’s Rust dialect lets you migrate a geometry kernel one function at a time. Keep your Rust types, loops and tests, and maintain a single implementation.
+## 项目演示 · Films
 
-[迁移示例 · Migration](#migration)　·　[实测数据 · Benchmarks](#box-benchmarks)　·　[模型视频 · 12 model clips](showcase/films)　·　[快速开始 · Quick start](#build-and-run)
+<p align="center"><strong>中文</strong>　·　60 秒静音循环　·　<a href="https://raw.githubusercontent.com/ShuaixinHuang/sculta-rattle/main/showcase/promo/Sculta-Rattle-Promo-ZH.mp4">1080p 有声版 ↗</a></p>
+<p align="center"><img src="showcase/promo/Sculta-Rattle-Promo-ZH.webp" alt="Sculta Rattle 中文宣传片，含模型演示与盒体性能对比" width="832"></p>
+
+<p align="center"><strong>English</strong>　·　60 s silent loop　·　<a href="https://raw.githubusercontent.com/ShuaixinHuang/sculta-rattle/main/showcase/promo/Sculta-Rattle-Promo-EN.mp4">1080p with sound ↗</a></p>
+<p align="center"><img src="showcase/promo/Sculta-Rattle-Promo-EN.webp" alt="Sculta Rattle trailer with model animations and box benchmarks" width="832"></p>
+
+<a name="build-and-run"></a>
+
+## 快速开始 · Quick start
+
+安装 GNU Make、Bash、rustc 和 Python 3 后，运行以下命令生成一个长方体和一个矩形棱台。  
+With GNU Make, Bash, rustc and Python 3 installed, generate a box and a rectangular frustum.
+
+```sh
+git clone https://github.com/ShuaixinHuang/sculta-rattle.git
+cd sculta-rattle
+make test
+build/sculta-rattle box 40 24 12 > box.obj
+build/sculta-rattle frustum 40 30 16 10 20 > frustum.obj
+```
+
+| 示例 · Example | 参数顺序 · Arguments |
+| --- | --- |
+| [长方体 · Box](examples/box.obj) | 宽、深、高 · Width, depth, height |
+| [矩形棱台 · Frustum](examples/frustum.obj) | 底宽、底深、顶宽、顶深、高 · Base width, base depth, top width, top depth, height |
+
+<details>
+<summary>坐标与输入规则 · Coordinates and dimensions</summary>
+
+两个模型都以 Z 轴为上方，包含 8 个顶点和 6 个朝外的四边形面。导入 OBJ 时选择 Z-up。  
+Both meshes contain eight vertices and six outward-facing quads. Import with Z up. Coordinates use the same units as the input.
+
+The base lies at −height/2 and the top at +height/2. Each rectangle is centered on the Z axis. The groups are `top`, `bottom`, `front`, `back`, `left` and `right`. The CLI rejects non-finite dimensions and values at or below 1e-9 with exit code 2 and no mesh on stdout.
+
+</details>
+
+<a name="box-benchmarks"></a>
+
+## 性能对比 · Box benchmarks
+
+**Sculta Rattle 与原版 Sculta** 在同一台 AMD EPYC 9V74 上使用 rustc 1.85.1 编译，表中耗时取 10 轮中位数。  
+**Sculta Rattle and original Sculta** were built with rustc 1.85.1 on the same AMD EPYC 9V74 host. Times are medians of ten runs.
+
+| 每轮任务 · Workload | Sculta | Sculta Rattle | 结果 · Result |
+| :--- | ---: | ---: | ---: |
+| 50 万个盒体 · 500k boxes | 200.33 ms | 7.13 ms | **28.1×** throughput |
+| 内存格式化 · Format 30k records | 91.38 ms | 77.25 ms | **−15.5%** |
+| OBJ 写盘 · Export 30k records | 91.92 ms | 78.20 ms | **−14.9%** |
+| OBJ 文件大小 · File size | 7,986,056 B | 7,986,056 B | **0 B** |
+
+Sculta Rattle 直接把 8 个顶点和 6 个面写进定长数组，省去构建和转换通用网格的开销。加入文本格式化和写盘后，整体导出速度为原版的 **1.18 倍**。10 轮输出均逐字节一致。
+
+Sculta Rattle writes eight vertices and six faces directly into fixed-size arrays, avoiding general mesh allocation and conversion. Including formatting and disk writes, export runs **1.18×** as fast. All ten file pairs matched byte for byte.
+
+[296 条原始记录 · Raw data](benchmarks/box/raw.csv)　·　[汇总 · Summary](benchmarks/box/summary.csv)　·　[环境 · Environment](benchmarks/box/environment.txt)
+
+<details>
+<summary>测量方法与版本 · Method and revisions</summary>
+
+原始数据中的 `forma` 对应原版 Sculta，`port` 对应 Sculta Rattle，`cli` 为兼容构建。  
+In the CSVs, `forma` denotes original Sculta, `port` the adapted Sculta Rattle kernel and `cli` the compatibility build. Group by `test` and `variant` and take the median of `ms`.
+
+- Linux x86-64, AMD EPYC 9V74, rustc 1.85.1, edition 2021, `-O`. Shared host with variable CPU frequency. One warm-up and ten timed rounds per variant, rotating order. Savings use unrounded medians.
+- The harness extracts [the original make_box](https://github.com/ShuaixinHuang/forma/blob/bbd102391bb58932fdbcc3a5865486ccb5245487/crates/forma-core/src/primitives.rs) and adapts [Sculta Rattle’s solid and corners](https://github.com/ShuaixinHuang/sculta-rattle/blob/e9a4624c4bd988ca0eb7787ae6db9f2facbd8b25/src/main.rt) to the same array layout. Both run single-threaded.
+- Each file round concatenates independent OBJ records into one file per variant using a 64 KiB buffer with flush, without fsync. All ten pairs matched byte for byte (7,986,056 bytes per file). File times ranged from 85.92–114.50 ms for Sculta and 72.82–84.11 ms for Sculta Rattle.
+
+</details>
+
+<a name="gallery"></a>
+
+## 动态模型 · Motion gallery
+
+12 段动画均可直接预览。点击模型查看 2160 × 2160 的 MP4。  
+Watch all 12 loops here. Select a model to open its 2160 × 2160 MP4.
+
+### 铠甲 · Armor
 
 | [**Aureon**](showcase/films/Aureon.mp4) | [**Vektor**](showcase/films/Vektor.mp4) |
 |:---:|:---:|
-| [![Aureon · motion preview](showcase/loops/Aureon.webp)](showcase/films/Aureon.mp4) | [![Vektor · motion preview](showcase/loops/Vektor.webp)](showcase/films/Vektor.mp4) |
+| [![Aureon](showcase/loops/Aureon.webp)](showcase/films/Aureon.mp4) | [![Vektor](showcase/loops/Vektor.webp)](showcase/films/Vektor.mp4) |
 
-*双铠甲展示 · Armor studies　/　2160 × 2160 · 60 fps · 10 s　/　点击动图打开高清版 · Select a preview for the full clip.*
+### 机械装配 · Machines
 
-## Sculta Rattle vs. Sculta
+| [**Kite**](showcase/films/Kite.mp4) | [**Scarab**](showcase/films/Scarab.mp4) | [**Bastion**](showcase/films/Bastion.mp4) |
+|:---:|:---:|:---:|
+| [![Kite](showcase/loops/Kite.webp)](showcase/films/Kite.mp4) | [![Scarab](showcase/loops/Scarab.webp)](showcase/films/Scarab.mp4) | [![Bastion](showcase/loops/Bastion.webp)](showcase/films/Bastion.mp4) |
 
-| 盒体基准 · Box benchmark | Sculta 原版 · Original | Sculta Rattle | 结果 · Result |
-| :--- | ---: | ---: | :--- |
-| 生成 50 万个盒体 · Generate 500,000 boxes | 200.33 ms | 7.13 ms | **28.1×** 吞吐量 · throughput |
-| 生成并写出 3 万条 OBJ · Generate and write 30,000 OBJ records | 91.92 ms | 78.20 ms | **−14.9%** 耗时 · elapsed time |
-| 逐字节比较 · Byte comparison | 7,986,056 B | 7,986,056 B | **10/10** 轮完全一致 · identical files |
+| [**Fist**](showcase/films/Fist.mp4) | [**Snap**](showcase/films/Snap.mp4) | [**Pulse**](showcase/films/Pulse.mp4) |
+|:---:|:---:|:---:|
+| [![Fist](showcase/loops/Fist.webp)](showcase/films/Fist.mp4) | [![Snap](showcase/loops/Snap.webp)](showcase/films/Snap.mp4) | [![Pulse](showcase/loops/Pulse.webp)](showcase/films/Pulse.mp4) |
 
-两种实现均由 **rustc** 编译，数据不代表原生 Rattle 编译器的速度。Sculta Rattle 直接填充定长数组，省去原版 Sculta 构造通用网格和转换数据的开销。文件格式化与写盘占了大部分时间，因此导出提速较小。
+### 武器与机关 · Blades and mechanisms
 
-**rustc compiled both implementations.** Sculta Rattle fills fixed-size arrays directly, skipping the original Sculta implementation’s general mesh construction and conversion. Formatting and I/O account for much of the export time. These results measure the box implementation only. Native Rattle performance remains unverified.
+| [**Ember**](showcase/films/Ember.mp4) | [**Tempest**](showcase/films/Tempest.mp4) | [**Meridian**](showcase/films/Meridian.mp4) | [**Rime**](showcase/films/Rime.mp4) |
+|:---:|:---:|:---:|:---:|
+| [![Ember](showcase/loops/Ember.webp)](showcase/films/Ember.mp4) | [![Tempest](showcase/loops/Tempest.webp)](showcase/films/Tempest.mp4) | [![Meridian](showcase/loops/Meridian.webp)](showcase/films/Meridian.mp4) | [![Rime](showcase/loops/Rime.webp)](showcase/films/Rime.mp4) |
 
-[296 条原始记录 · Raw measurements](benchmarks/box/raw.csv) · [中位数 · Medians](benchmarks/box/summary.csv) · [环境 · Environment](benchmarks/box/environment.txt)
+**2,245 个零件 · 13,470 个四边形面**　/　**2,245 parts · 13,470 quads**
 
-## Migration
+[装配脚本](showcase/models.py)用长方体和矩形棱台构建六款机械模型。Grip 包含握拳和响指两段动作。两套铠甲与 Tempest、Meridian、Rime 为扩展作品。
 
-**渐进迁移 · Incremental adoption**
+The [assembly scripts](showcase/models.py) combine boxes and frusta into six machines. Grip appears twice as Fist and Snap. The two suits, Tempest, Meridian and Rime are additional design studies.
+
+
+
+<details>
+<summary>六款模型的零件数与复现步骤 · Parts and reproduction</summary>
+
+[Model generator](showcase/models.py) · [Renderer](showcase/render.py) · [Snap and formation](showcase/choreography.py)
+
+In *Pulse Squad*, a mechanical hand sends a signal to five other machines. The click lands at 4.88 seconds in both soundtracks. The two Pulse Squad README loops are silent. The snap is stylized for readability at 25 fps.
+
+The port extends the original Rust box routine with a shared frustum path and CLI.
+The six designs use only the two example meshes.
+
+| Model | Parts | Motion |
+| --- | ---: | --- |
+| Kite | 398 | Wing deployment and arm lift |
+| Grip | 401 | A 14-segment hand snaps its fingers and opens from a fist |
+| Ember | 360 | A two-sided guard unfolds around the blade |
+| Scarab | 350 | Two sets of three legs alternate |
+| Bastion | 370 | Turret swivel and barrel recoil |
+| Pulse | 366 | Opposing rotor spins |
+
+
+The Python showcase scales, rotates and places each part.
+
+From the repository root on Linux, use Python 3.10+ with NumPy and Pillow 10+.
+Rendering also requires a C++17 compiler, FFmpeg with libx264 and AAC, and
+Debian fonts-noto-cjk and fonts-dejavu-core in the default system locations.
+
+```sh
+make showcase-test      # regenerate build/*.obj and *.mtl, check exported faces
+make showcase-video     # English MP4 with original music
+make showcase-video-zh  # Chinese MP4
+python3 showcase/preview.py  # README loops from both films
+python3 showcase/pack.py     # OBJ/MTL archive including four hand poses
+```
+
+
+The motion tests check all 14 finger segments and the stationary palm. They also check fingertip proximity before the snap, separation after release and middle-finger travel.
+Tests verify indices, reverse edge pairs and outward winding per convex part.
+Parts may intersect. This is not a watertight union or a printability test.
+The renderer uses a software depth buffer and screen-space shading.
+
+</details>
+
+<a name="migration"></a>
+
+## 渐进迁移 · Migration
 
 在已有 Rust 函数上方声明方言。默认构建只移除首行，交给 rustc 编译。原生 Rattle 目标保留首行，读取同一份源码。这样可以沿用现有测试，逐步验证迁移。
 
@@ -57,63 +189,15 @@ struct Point {
 
 [`corners`](src/main.rt#L11) returns four vertices. Call it twice with equal dimensions for a box, or vary the top dimensions for a rectangular frustum. A single edit covers both shapes.
 
-[兼容构建 · rustc](#build-and-run) · [原生构建 · Native Rattle](#rattle-build) · [输出对比 · Compare builds](#comparing-compiler-builds)
-
-## Motion gallery · 动态展示
-
-**机械装配 · Mechanical assemblies**　/　2160 × 2160 · 25 fps
-
-| [**Kite**](showcase/films/Kite.mp4) | [**Scarab**](showcase/films/Scarab.mp4) | [**Bastion**](showcase/films/Bastion.mp4) |
-|:---:|:---:|:---:|
-| [![Kite · motion preview](showcase/loops/Kite.webp)](showcase/films/Kite.mp4) | [![Scarab · motion preview](showcase/loops/Scarab.webp)](showcase/films/Scarab.mp4) | [![Bastion · motion preview](showcase/loops/Bastion.webp)](showcase/films/Bastion.mp4) |
-
-| [**Fist**](showcase/films/Fist.mp4) | [**Snap**](showcase/films/Snap.mp4) | [**Pulse**](showcase/films/Pulse.mp4) |
-|:---:|:---:|:---:|
-| [![Fist · motion preview](showcase/loops/Fist.webp)](showcase/films/Fist.mp4) | [![Snap · motion preview](showcase/loops/Snap.webp)](showcase/films/Snap.mp4) | [![Pulse · motion preview](showcase/loops/Pulse.webp)](showcase/films/Pulse.mp4) |
-
-**武器与机关 · Blades and mechanisms**　/　2160 × 2160 · 25 fps
-
-| [**Ember**](showcase/films/Ember.mp4) | [**Tempest**](showcase/films/Tempest.mp4) | [**Meridian**](showcase/films/Meridian.mp4) | [**Rime**](showcase/films/Rime.mp4) |
-|:---:|:---:|:---:|:---:|
-| [![Ember · motion preview](showcase/loops/Ember.webp)](showcase/films/Ember.mp4) | [![Tempest · motion preview](showcase/loops/Tempest.webp)](showcase/films/Tempest.mp4) | [![Meridian · motion preview](showcase/loops/Meridian.webp)](showcase/films/Meridian.mp4) | [![Rime · motion preview](showcase/loops/Rime.webp)](showcase/films/Rime.mp4) |
-
-点击任意动图查看 MP4。两段铠甲视频已按原分辨率和帧率重新压缩，另外十段保留原文件。Kite、Grip（Fist / Snap）、Ember、Scarab、Bastion 和 Pulse 对应六组机械装配。其余五段为扩展视觉作品。视频仅展示造型和动作，渲染不计入基准。
-
-Select any loop to open its MP4. The two armor clips were re-encoded at their original resolution and frame rate. The other ten files are unchanged. The [assembly scripts](#rattle-migration-showcase) cover six designs, with two motions for Grip. Aureon, Vektor, Tempest, Meridian and Rime are additional visual studies. The benchmarks exclude animation and rendering.
+| 构建路径 · Build path | 命令 · Command | 源码 · Source |
+| --- | --- | --- |
+| 默认 · rustc | `make test` | 移除首行 · Strip the dialect line |
+| 实验性 · Rattle | `make native-test RATTLE_DIR=…` | 保留原文 · Read `src/main.rt` directly |
 
 <details>
-<summary>Pulse Squad · 24 秒双语演示 / Original 24-second demos</summary>
+<summary>原生构建与输出对比 · Native build and output comparison</summary>
 
-![Pulse Squad · English](showcase/demo.webp)
-
-![六款机械装备中文演示](showcase/demo-zh.webp)
-
-</details>
-
-## Build and run
-
-Generate closed, Z-up meshes from dimensions on the command line. Version 0.1.0 includes a box and a rectangular frustum. Both export Wavefront OBJ with eight vertices, six outward-facing quads and named face groups.
-
-Use GNU Make, Bash, rustc and Python 3. The default build strips the Rattle dialect attribute from `src/main.rt` and compiles the same geometry code with rustc.
-
-```sh
-make test
-build/sculta-rattle box 40 24 12 > box.obj
-build/sculta-rattle frustum 40 30 16 10 20 > frustum.obj
-```
-
-Open [box.obj](examples/box.obj) or [frustum.obj](examples/frustum.obj) in an OBJ viewer. Import with Z as the up axis. Coordinates use the same units as the input.
-
-| Command | Dimensions in order |
-| --- | --- |
-| `box` | Width, depth, height |
-| `frustum` | Base width, base depth, top width, top depth, height |
-
-The base lies at −height/2 and the top at +height/2. Each rectangle is centered on the Z axis. The groups are `top`, `bottom`, `front`, `back`, `left` and `right`. The CLI rejects non-finite dimensions and values at or below 1e-9 with exit code 2 and no mesh on stdout.
-
-## Rattle build
-
-The source uses [Rattle's Rust dialect](https://github.com/anthropics/rattle/tree/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/tests/first_programs). On x86-64 Linux, [bootstrap the compiler](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/README.md#building-from-source), then run:
+The source uses [Rattle's Rust dialect](https://github.com/anthropics/rattle/tree/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/tests/first_programs). On x86-64 Linux, [bootstrap the compiler](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/README.md#building-from-source), then run the native target.
 
 ```sh
 make native-test RATTLE_DIR=/absolute/path/to/rattle/rattle
@@ -122,85 +206,7 @@ build/sculta-rattle-native box 12 8 4 > part.obj
 
 The native target uses `--unproved`. Version 0.1.0 was tested with rustc 1.88.0. Native Rattle compilation and formal proofs remain open.
 
-## Geometry tests
-
-The suite compares OBJ examples, checks every directed edge against its reverse, tests outward winding and integrates signed volume over triangles. Fifty seeded frusta are compared with the analytic volume from the linearly interpolated cross sections.
-
-## License
-
-GPL-3.0-or-later. See [LICENSE](LICENSE) and [source attribution](NOTICE.md).
-
-## Rattle migration showcase
-
-[Model generator](showcase/models.py) · [Renderer](showcase/render.py) · [Snap and formation](showcase/choreography.py)
-
-In *Pulse Squad*, a mechanical hand sends a signal to five other machines. The click lands at 4.88 seconds in both soundtracks. The two Pulse Squad README loops are silent. The snap is stylized for readability at 25 fps.
-
-The port extends the original Rust box routine with a shared frustum path and CLI.
-The six designs use only the two example meshes.
-
-| Model | Parts | Motion |
-| --- | ---: | --- |
-| Kite | 398 | Wing deployment and arm lift |
-| Grip | 401 | A 14-segment hand snaps its fingers and opens from a fist |
-| Ember | 360 | A two-sided guard unfolds around the blade |
-| Scarab | 350 | Two sets of three legs alternate |
-| Bastion | 370 | Turret swivel and barrel recoil |
-| Pulse | 366 | Opposing rotor spins |
-
-
-The Python showcase scales, rotates and places each part. It does not execute
-a native Rattle binary or prove geometry properties.
-
-From the repository root on Linux, use Python 3.10+ with NumPy and Pillow 10+.
-Rendering also requires a C++17 compiler, FFmpeg with libx264 and AAC, and
-Debian fonts-noto-cjk and fonts-dejavu-core in the default system locations.
-
-```sh
-make showcase-test    # regenerate build/*.obj and *.mtl, check exported faces
-make showcase-video     # English MP4 with original music
-make showcase-video-zh  # Chinese MP4
-python3 showcase/preview.py  # README loops from both films
-python3 showcase/pack.py     # OBJ/MTL archive including four hand poses
-```
-
-The six assemblies have 2,245 parts and 13,470 quads total.
-The motion tests check all 14 finger segments and the stationary palm. They also check fingertip proximity before the snap, separation after release and middle-finger travel.
-Tests verify indices, reverse edge pairs and outward winding per convex part.
-Parts may intersect. This is not a watertight union or a printability test.
-The renderer uses a software depth buffer and screen-space shading.
-
-## Box benchmarks
-
-[Raw data · 296 measurements](benchmarks/box/raw.csv) · [Summary](benchmarks/box/summary.csv) · [Test environment](benchmarks/box/environment.txt)
-
-In the CSV files, `forma` is the original Rust baseline, `port` is the adapted Sculta kernel, and `cli` is the rustc compatibility build. Filter `test` by `file`, `memory` or `geometry` to reproduce the table below using the median of `ms` for each variant.
-
-Sculta writes eight corners and six faces directly into fixed-size arrays in the benchmark. Forma builds a general-purpose `PolyMesh` with labels and lineage before conversion to those arrays. For simple boxes, Sculta skips work that matters when editing richer meshes.
-
-| Work per round | Forma | Sculta port | Median time saved |
-| --- | ---: | ---: | ---: |
-| Generate and write 30,000 OBJ records | 91.92 ms | 78.20 ms | **14.9%** |
-| Generate and format 30,000 records in memory | 91.38 ms | 77.25 ms | **15.5%** |
-| Generate 500,000 boxes into arrays | 200.33 ms | 7.13 ms | **96.4%** |
-
-The geometry-only test includes Forma’s mesh allocation, conversion and cleanup. Its **28.1×** ratio narrows to **1.18×** once both paths format and write OBJ.
-
-<details>
-<summary>Method, source revisions and limitations · 测试方法与适用范围</summary>
-
-- Linux x86-64, AMD EPYC 9V74, rustc 1.85.1, edition 2021, `-O`. Shared host with variable CPU frequency. One warm-up and ten timed rounds per variant, rotating order. Savings use unrounded medians.
-- The harness extracts [Forma’s make_box](https://github.com/ShuaixinHuang/forma/blob/bbd102391bb58932fdbcc3a5865486ccb5245487/crates/forma-core/src/primitives.rs) and adapts [Sculta’s solid and corners](https://github.com/ShuaixinHuang/sculta-rattle/blob/e9a4624c4bd988ca0eb7787ae6db9f2facbd8b25/src/main.rt) to the same array layout. Both run single-threaded.
-- Each file round concatenates independent OBJ records into one file per variant using a 64 KiB buffer with flush, without fsync. All ten pairs matched byte for byte (7,986,056 bytes per file). File times ranged from 85.92–114.50 ms for Forma and 72.82–84.11 ms for Sculta.
-- 两侧均使用 rustc 编译。Sculta 直接填充定长数组，省去了 Forma 通用网格的分配、标签、谱系维护和转换。28.1 倍仅适用于几何构建环节。写出 OBJ 时，耗时减少 14.9%。这些数据无法推断原生 Rattle 编译器、Blender 渲染或 GPU 性能。
-
-</details>
-
-### Comparing compiler builds
-
-[Rattle's 10x debug build and sub-100 ms incremental targets](https://github.com/anthropics/rattle)
-are language goals. Use the commands below to measure native Rattle on your machine.
-Once both builds pass their suites, compare identical CLI workloads:
+Once both builds pass their suites, compare identical CLI workloads.
 
 ```sh
 make test
@@ -208,7 +214,22 @@ make native-test RATTLE_DIR=/absolute/path/to/rattle/rattle
 python3 tests/compare_cli.py build/sculta-rattle build/sculta-rattle-native --rounds 50
 ```
 
-The script checks exact stdout equality, alternates execution order and reports
+The [comparison script](tests/compare_cli.py) checks exact stdout equality, alternates execution order and reports
 median wall time including startup and stdout capture. This measures two builds
-of the port, not historical Forma, compiler speed or isolated geometry throughput.
+of the port, not original Sculta, compiler speed or isolated geometry throughput.
 Record CPU, OS, toolchain revisions and optimization flags alongside any results.
+
+</details>
+
+<details>
+<summary>几何测试 · Geometry tests</summary>
+
+测试覆盖反向边配对、面朝向和有向体积，并对 50 个随机棱台核对解析体积。
+
+The suite compares OBJ examples, checks every directed edge against its reverse, tests outward winding and integrates signed volume over triangles. Fifty seeded frusta are compared with the analytic volume from the linearly interpolated cross sections.
+
+</details>
+
+---
+
+[GPL-3.0-or-later](LICENSE)　·　[来源说明 · Attribution](NOTICE.md)　·　[几何源码 · Source](src/main.rt)　·　[全部视频 · Clips](showcase/films)
