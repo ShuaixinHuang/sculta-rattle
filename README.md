@@ -9,6 +9,16 @@
   <a href="#films">宣传片 · Films</a>　/　<a href="#build-and-run">快速开始 · Quick start</a>　/　<a href="#box-benchmarks">性能 · Benchmarks</a>　/　<a href="#gallery">模型 · Gallery</a>　/　<a href="#migration">迁移 · Migration</a>
 </p>
 
+### 大模型导入 · Large mesh viewer
+
+用浏览器打开 [studio/large.html](studio/large.html) 的本地副本，或运行 `make studio` 后解压，在工作台点击「导入大模型」。拖入 OBJ 或二进制 STL，可旋转、缩放、查看三角面数和包围盒尺寸。读取期间可以取消。文件仅在本机处理。
+
+Open a local copy of [studio/large.html](studio/large.html) in a WebGL 2 browser. The new source build includes this page. The previously published ZIP predates the viewer.
+
+- Geometry preview only. OBJ faces must reference existing vertices. Use triangles or convex polygons (fan triangulation). Materials, textures, vertex normals and ASCII STL are not loaded.
+- A worker reads blocks, retains OBJ positions in typed pages and transfers batches of up to 32,768 triangles. The viewer keeps all triangles at full resolution. Allow roughly 36 MB of GPU position buffers per million triangles plus driver overhead, and 12 MB of temporary CPU positions per million OBJ vertices.
+- Actual capacity depends on browser memory and GPU limits. Use the cancel button to release an unfinished import. Opening another file replaces the viewer's current mesh.
+
 ### [下载离线建模工具 · Download Sculta Studio ↓](https://github.com/ShuaixinHuang/sculta-rattle/raw/refs/heads/main/downloads/Sculta-Studio.zip)
 
 解压后用电脑浏览器打开 **index.html**。修改长方体或棱台尺寸，拖动旋转，选择 OBJ 或 STL 下载。另有 9 个固定姿态可预览，配套材质在 `models/`。  
