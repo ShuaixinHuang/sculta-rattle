@@ -8,6 +8,7 @@ from mcp.types import CallToolResult, TextContent, ImageContent
 from mesh_ops import arrays, render_views, repair_mesh, simplify_mesh
 from section_export import section_bytes
 from assembly import Axis, Instance, place, check_pairs, layout, export_geometry, bill
+import mechanical
 import argparse
 from itertools import product
 from functools import lru_cache
@@ -891,6 +892,18 @@ def sculta_assemble(parts: Annotated[list[Instance], Field(min_length=2, max_len
         TextContent(type="text", text=json.dumps(payload)),
         ImageContent(type="image", mimeType="image/png", data=base64.b64encode(png).decode("ascii")),
     ])
+
+
+def export_component(name, fmt, solid, **metadata):
+    check_solid(solid)
+    mesh = solid.to_mesh64()
+    points = np.asarray(mesh.vert_properties[:, :3], dtype=np.float64)
+    faces = np.asarray(mesh.tri_verts, dtype=np.int64)
+    saved = save_processed(name, fmt, points, faces, len(faces))
+    return {**saved.model_dump(include=set(ModelResult.model_fields) | {"volume"}), **metadata}
+
+
+mechanical.register(server, make_primitive, export_component)
 
 
 if __name__ == "__main__":
