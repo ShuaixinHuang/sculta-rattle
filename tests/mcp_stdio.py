@@ -1,5 +1,6 @@
 """Run the actual compiled CLI through the official MCP stdio client."""
 import asyncio
+import math
 import struct
 import sys
 from pathlib import Path
@@ -54,6 +55,37 @@ async def exercise(folder):
             assert bad.isError
         assert len(list(folder.iterdir())) == 17
         print("8 MCP tools, 16 exports, unique paths and 4 invalid inputs passed")
+        flange = [
+            dict(op="base", shape="cylinder", dimensions=[40,8]),
+            dict(op="union", shape="cylinder", dimensions=[18,12], translate=[0,0,9]),
+            dict(op="difference", shape="cylinder", dimensions=[8,24], translate=[0,0,5]),
+            dict(op="difference", shape="cylinder", dimensions=[3,12], translate=[30,0,0], copies=6),
+        ]
+        async def compose(steps, fmt="obj"):
+            reply = await client.call_tool("sculta_compose", dict(steps=steps,format=fmt))
+            assert not reply.isError, reply.content
+            return reply.structuredContent
+
+        meta = await compose(flange)
+        area = 32*math.sin(math.tau/64)
+        expected = area*(40**2*8 + 18**2*11 - 8**2*19 - 6*3**2*8)
+        assert math.isclose(meta["volume"],expected,rel_tol=1e-8)
+        source = Path(meta["path"])
+        original = source.read_bytes()
+        base = dict(op="base",shape="model",filename=source.name)
+        clipped = await compose([base,dict(op="intersection",shape="box",dimensions=[100,100,6])],"stl")
+        assert math.isclose(clipped["volume"],area*6*(40**2-8**2-6*9),rel_tol=1e-8)
+        scaled = await compose([dict(base,filename=Path(clipped["path"]).name,
+                                     scale=[1,1,2],rotate_deg=[90,0,0])])
+        assert math.isclose(scaled["volume"],clipped["volume"]*2,rel_tol=1e-5)
+        assert source.read_bytes()==original
+        count = len(list(folder.iterdir()))
+        for bad_steps in [[dict(base,filename="../bad.obj")], [flange[1]],
+                          [flange[0],dict(flange[0],op="difference")]]:
+            reply = await client.call_tool("sculta_compose",dict(steps=bad_steps))
+            assert reply.isError
+        assert len(list(folder.iterdir()))==count
+        print("Flange volume, six holes, OBJ/STL edits and rejected operations passed")
 
 
 if __name__ == "__main__":

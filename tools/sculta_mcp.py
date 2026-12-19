@@ -1,5 +1,7 @@
 """Local Sculta tools for MCP clients. Keep stdout reserved for stdio."""
 # SPDX-License-Identifier: GPL-3.0-or-later
+import manifold3d as md
+import numpy as np
 import argparse
 import math
 import struct
@@ -52,7 +54,7 @@ def binary_stl(vertices, faces, count):
     return data
 
 
-def generate(shape, fmt, *args):
+def geometry(shape, *args):
     if not CLI.is_file():
         raise ValueError("Build Sculta with make before starting the server")
     result = subprocess.run([str(CLI), shape, *map(str, args)], capture_output=True, timeout=30)
@@ -67,9 +69,18 @@ def generate(shape, fmt, *args):
             faces.append([int(x)-1 for x in values])
     if not vertices or not faces:
         raise ValueError("No geometry returned")
+    return vertices, faces, result.stdout
+
+
+def generate(shape, fmt, *args):
+    vertices, faces, raw = geometry(shape,*args)
+    data = raw if fmt == "obj" else binary_stl(vertices,faces,sum(len(f)-2 for f in faces))
+    return save(shape,fmt,vertices,faces,data)
+
+
+def save(shape,fmt,vertices,faces,data):
     triangles = sum(len(f)-2 for f in faces)
     dimensions = [max(axis)-min(axis) for axis in zip(*vertices)]
-    data = result.stdout if fmt == "obj" else binary_stl(vertices, faces, triangles)
     OUTPUT.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(dir=OUTPUT, prefix=shape+"-", suffix="."+fmt, delete=False) as out:
         try:
@@ -135,6 +146,132 @@ def sculta_revolve(profile: Annotated[list[tuple[Size, Z]], Field(min_length=2, 
                    segments: Sides = 64, format: Format = "obj") -> ModelResult:
     """Revolve [radius, z] pairs in strictly increasing Z order and close both ends."""
     return generate("revolve", format, segments, *(x for pair in profile for x in pair))
+
+
+Vector = tuple[Z, Z, Z]
+
+
+class Part(BaseModel, extra="forbid"):
+    op: Literal["base", "union", "difference", "intersection"]
+    shape: Literal["box", "cylinder", "cone", "pipe", "sphere", "torus", "model"]
+    dimensions: Annotated[list[Radius], Field(max_length=3)] = Field(default_factory=list)
+    filename: str | None = None
+    segments: Annotated[int, Field(ge=6, le=256)] = 64
+    translate: Vector = (0, 0, 0)
+    rotate_deg: Vector = (0, 0, 0)
+    scale: tuple[Size, Size, Size] = (1, 1, 1)
+    copies: Annotated[int, Field(ge=1, le=64)] = 1
+
+
+class PartResult(ModelResult):
+    volume: float
+
+
+def read_model(name):
+    if not name or Path(name).name != name or Path(name).suffix.lower() not in (".obj", ".stl"):
+        raise ValueError("Use an OBJ or binary STL basename in the output directory")
+    path = OUTPUT / name
+    if path.is_symlink() or not path.is_file() or path.stat().st_size > 16*1024**2:
+        raise ValueError("Expected a regular model file up to 16 MiB")
+    data = path.read_bytes()
+    if path.suffix.lower() == ".stl":
+        if len(data) < 84 or len(data) != 84 + 50*struct.unpack_from("<I",data,80)[0]:
+            raise ValueError("Invalid binary STL")
+        index, faces = {}, []
+        for record in struct.iter_unpack("<12x9f2x", memoryview(data)[84:]):
+            faces.append([index.setdefault(record[i:i+3],len(index)) for i in (0,3,6)])
+        return list(index), faces
+    vertices, faces = [], []
+    for line in data.splitlines():
+        fields = line.split(b"#",1)[0].split()
+        if not fields:
+            continue
+        tag, *values = fields
+        if tag == b"v":
+            if len(values) != 3:
+                raise ValueError("Expected XYZ coordinates")
+            vertices.append(tuple(map(float,values)))
+        elif tag == b"f":
+            ids = [int(x.split(b"/")[0]) for x in values]
+            face = [i-1 if i>0 else len(vertices)+i for i in ids]
+            if len(face) not in (3,4) or min(face)<0 or max(face)>=len(vertices):
+                raise ValueError("Expected triangles or convex quads with valid indices")
+            faces.append(face)
+        if len(vertices)>500000 or len(faces)>500000:
+            raise ValueError("Model too large")
+    return vertices, faces
+
+
+def operand(step):
+    if step.shape == "model":
+        if step.dimensions:
+            raise ValueError("Use scale to resize imported models")
+        vertices, faces = read_model(step.filename)
+    else:
+        counts = {"box":3, "cylinder":2, "cone":3, "pipe":3, "sphere":1, "torus":2}
+        if step.filename is not None or len(step.dimensions) != counts[step.shape]:
+            raise ValueError("Incorrect dimensions or unexpected filename")
+        args = list(step.dimensions)
+        if step.shape != "box":
+            args.append(step.segments)
+        if step.shape in ("torus","sphere"):
+            args.append(max(4,step.segments//2))
+        vertices, faces, _ = geometry(step.shape,*args)
+    triangles = [(f[0],f[i],f[i+1]) for f in faces for i in range(1,len(f)-1)]
+    points = np.asarray(vertices,dtype=np.float64)
+    if not triangles or len(triangles)>500000 or not np.isfinite(points).all():
+        raise ValueError("Expected finite geometry up to 500000 triangles")
+    solid = md.Manifold(md.Mesh64(points,np.asarray(triangles,dtype=np.uint64)))
+    check_solid(solid)
+    return solid.scale(step.scale).rotate(step.rotate_deg).translate(step.translate)
+
+
+def check_solid(solid):
+    if solid.status() != md.Error.NoError or solid.is_empty():
+        raise ValueError("Expected a closed oriented solid and a nonempty result")
+    if solid.num_tri()>500000 or not math.isfinite(solid.volume()) or solid.volume()<=0:
+        raise ValueError("Check winding, volume or triangle budget")
+
+
+@server.tool()
+def sculta_compose(steps: Annotated[list[Part], Field(min_length=1,max_length=64)],
+                   format: Format = "obj") -> PartResult:
+    """Start with one base, then union/difference/intersection in order.
+    Dimensions: box [x,y,z], cylinder [r,h], pipe [outer,inner,h], cone [r0,r1,h],
+    sphere [r], torus [major,minor]. Primitives centered at origin. For model,
+    use filename (OBJ/binary STL basename in output directory), no dimensions.
+    Scale, rotate XYZ degrees, translate, then distribute copies around world Z.
+    Saves a new file. Use cutters longer than stock for through holes.
+    """
+    if steps[0].op != "base" or steps[0].copies != 1 or sum(s.copies for s in steps)>128:
+        raise ValueError("Start with a single base and use at most 128 instances")
+    result = operand(steps[0])
+    for step in steps[1:]:
+        if step.op == "base":
+            raise ValueError("Only the first step can be base")
+        part = operand(step)
+        if part.num_tri()*step.copies > 1000000:
+            raise ValueError("Reduce segments or copies")
+        tools = [part.rotate((0,0,360*i/step.copies)) for i in range(step.copies)]
+        tool = md.Manifold.batch_boolean(tools,md.OpType.Add)
+        if step.op == "union":
+            result = result + tool
+        elif step.op == "difference":
+            result = result - tool
+        else:
+            result = result ^ tool
+        check_solid(result)
+    check_solid(result)
+    mesh = result.to_mesh64()
+    vertices = mesh.vert_properties[:,:3].tolist()
+    faces = mesh.tri_verts.tolist()
+    if format == "obj":
+        data = ("".join(f"v {x} {y} {z}\n" for x,y,z in vertices)
+                + "".join(f"f {a+1} {b+1} {c+1}\n" for a,b,c in faces)).encode()
+    else:
+        data = binary_stl(vertices,faces,len(faces))
+    saved = save("assembly",format,vertices,faces,data)
+    return PartResult(**saved.model_dump(), volume=result.volume())
 
 
 if __name__ == "__main__":
