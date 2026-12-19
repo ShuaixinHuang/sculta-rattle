@@ -120,12 +120,28 @@ build/sculta-rattle revolve 64 8 -12 10 0 6 12 > spool.obj
 
 | CLI example | 参数 · Parameters |
 | --- | --- |
-| `cyl 5 10 64` | 圆柱 · radius, height, segments (3–128). Alias: `cylinder` |
-| `cone 5 0 10 64` | 圆锥或圆台 · bottom radius, top radius, height, segments (3–128). Either end may be a point |
-| `pipe 12 9 30 96` | 空心管 · outer radius, inner radius, height, segments (6–128). Radii, wall and height must exceed 1e-6 |
-| `sphere 5 64 32` | 球 · radius, longitude segments (4–96), latitude segments (3–48) |
-| `torus 8 2 64 32` | 圆环 · major radius > minor radius, major segments (6–96), minor segments (4–48) |
-| `revolve 64 8 -12 10 0 6 12` | 自定义轮廓 · segments (6–128), then two or more positive radius and strictly increasing Z pairs |
+| `cyl 5 10 64` | 圆柱 · radius, height, segments (3–4096). Alias: `cylinder` |
+| `cone 5 0 10 64` | 圆锥或圆台 · bottom radius, top radius, height, segments (3–4096). Either end may be a point |
+| `pipe 12 9 30 96` | 空心管 · outer radius, inner radius, height, segments (6–4096). Radii, wall and height must exceed 1e-6 |
+| `sphere 5 64 32` | 球 · radius, longitude segments (4–4096), latitude segments (3–2048) |
+| `torus 8 2 64 32` | 圆环 · major radius > minor radius, major segments (6–4096), minor segments (4–2048) |
+| `revolve 64 8 -12 10 0 6 12` | 自定义轮廓 · segments (6–4096), then two or more positive radius and strictly increasing Z pairs |
+
+### 精细建模 · Precision modeling
+
+```sh
+build/sculta-rattle cyl 10 20 @0.001 > shaft.obj
+build/sculta-rattle sphere 5 @0.005 @0.005 > ball.obj
+build/sculta-rattle extrude 4 0 0 3 0 3 2 0 2 > plate.obj
+build/sculta-rattle sweep 0 0 3 0 3 2 0 2 -- 0 0 0 2 1 4 0 0 8 > rail.obj
+```
+
+用 `@误差` 代替分段数，按输入单位控制每个方向的圆弧弦高。超出分段上限时拒绝生成。两个方向的误差分别计算，不能当作整体曲面误差。使用 FP64 坐标，按索引分块写出 OBJ。每个模型最多允许 8,388,608 个截面采样位置（极点按整圈计）。
+
+Use `@tolerance` in any segment slot for per-arc sagitta in model units. Each axis has its own tolerance, without a global surface error guarantee. Unattainable tolerances fail. The streaming OBJ writer budgets 8,388,608 ring samples including pole slots.
+
+- `extrude H X Y ...` 从 Z=0 拉伸到 H。Supply a positive height and 3–4096 strictly convex XY vertices in either winding, without repeating the first point.
+- `sweep X Y ... -- DX DY Z ...` 沿折线平移严格凸截面，至少两站，Z 严格递增。Use the same polygon and two or more absolute offsets at increasing Z. Sections stay parallel to XY, without rotation or path-normal alignment.
 
 Segment counts are clamped to the listed ranges. The CLI closes both ends of an open profile and shares each pole across triangles. `make test` checks edges, Euler characteristic and signed volume. These commands run in the CLI. The offline Studio has its own JavaScript geometry.
 

@@ -33,6 +33,7 @@ class RotationalGeometry(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         vertices = []
         edges = Counter()
+        successor = {}
         faces = 0
         volume = 0.0
         for line in result.stdout.splitlines():
@@ -45,6 +46,9 @@ class RotationalGeometry(unittest.TestCase):
                 face = [int(x)-1 for x in values]
                 self.assertTrue(all(0 <= i < len(vertices) for i in face))
                 self.assertEqual(len(face), len(set(face)))
+                # Record the next half-edge in each face.
+                for a,b,c in zip(face, face[1:]+face[:1], face[2:]+face[:2]):
+                    successor[a,b] = (b,c)
                 faces += 1
                 edges.update(zip(face, face[1:]+face[:1]))
                 a = vertices[face[0]]
@@ -55,6 +59,19 @@ class RotationalGeometry(unittest.TestCase):
         self.assertEqual(len(vertices), len(set(vertices)))
         for (a,b), count in edges.items():
             self.assertEqual((count, edges[b,a]), (1,1))
+        # Walk next(twin(edge)) around each vertex. Reject split fans.
+        unseen = set(successor)
+        visited = set()
+        while unseen:
+            edge = next(iter(unseen))
+            self.assertNotIn(edge[0], visited)
+            visited.add(edge[0])
+            start = edge
+            while edge in unseen:
+                unseen.remove(edge)
+                edge = successor[edge[::-1]]
+            self.assertEqual(edge, start)
+        self.assertEqual(len(visited), len(vertices))
         self.assertEqual(len(vertices)-len(edges)//2+faces, chi)
         self.assertAlmostEqual(volume, expected, delta=expected*0.01)
 
@@ -73,6 +90,32 @@ class RotationalGeometry(unittest.TestCase):
         ]:
             with self.subTest(args=args):
                 self.check_mesh(args, chi, volume)
+
+    def test_sections(self):
+        square = (0,0,0,2,3,2,3,0)
+        self.check_mesh(("extrude",4,*square),2,24)
+        self.check_mesh(("sweep",*square,"--",0,0,-2,2,3,0,-1,0,2),2,24)
+        self.check_mesh(("extrude",2,0,0,1,0,0,1),2,1)
+        for args in [("extrude",1,0,0,2,2,0,2,2,0),
+                     ("extrude",1,0,0,1,0,2,0),
+                     ("sweep",*square,"--",0,0,1,1,2,1),
+                     ("sweep",*square,"--",0,0,0,1e30,0,1),
+                     ("sweep",*square),("extrude",-1,*square)]:
+            result = run(*args)
+            self.assertEqual((result.returncode,result.stdout),(2,""))
+
+    def test_precision(self):
+        for radius in (1,10,100):
+            result = run("cyl",radius,2,"@0.001")
+            n = (result.stdout.count("v ")-2)//2
+            self.assertLessEqual(radius*(1-math.cos(math.pi/n)),0.001)
+            self.assertGreater(radius*(1-math.cos(math.pi/(n-1))),0.001)
+        self.check_mesh(("sphere",2,"@0.001","@0.001"),2,32*math.pi/3)
+        self.check_mesh(("torus",4,1,"@0.005","@0.001"),0,8*math.pi**2)
+        self.assertEqual(run("cyl",2,3,4096).stdout.count("v "),8194)
+        for value in ("@0","@1e-20","@nan","@-1"):
+            result = run("cyl",10,2,value)
+            self.assertEqual((result.returncode,result.stdout),(2,""))
 
     def test_invalid_profiles(self):
         for args in [("cone",0,0,2,6), ("pipe",1,2,3,6), ("torus",1,1,6,4),
