@@ -264,6 +264,35 @@ async def exercise(folder):
             stream.write(b"x")
         assert (await client.call_tool("sculta_render", dict(filename=big.name))).isError
         print("Combined measurements and 500k triangle STL preview passed")
+        from xml.etree import ElementTree
+        block = (await invoke("box", width=40, depth=24, height=12)).structuredContent
+        block_name = Path(block["path"]).name
+        for axis, plane, dims in [("x","yz",[24,12]), ("y","zx",[12,40]), ("z","xy",[40,24])]:
+            cut = (await invoke("section", filename=block_name, axis=axis, offset=1)).structuredContent
+            assert cut["dimensions_uv"] == dims and cut["plane_axes"] == plane
+            assert cut["area"] == dims[0]*dims[1] and cut["perimeter"] == 2*sum(dims)
+        tube = (await invoke("pipe", outer_radius=12, inner_radius=9, height=30,
+                             segments=96, format="stl")).structuredContent
+        tube_path = Path(tube["path"])
+        raw_tube = tube_path.read_bytes()
+        section = (await invoke("section", filename=tube_path.name)).structuredContent
+        assert section["contours"] == 2
+        assert math.isclose(section["area"], 48*math.sin(math.tau/96)*(12**2-9**2), rel_tol=1e-6)
+        assert math.isclose(section["perimeter"], 192*math.sin(math.pi/96)*(12+9), rel_tol=1e-6)
+        svg = ElementTree.parse(section["path"]).getroot()
+        assert svg[0].get("fill-rule") == "evenodd" and svg[0].get("d").count("Z") == 2
+        cad = (await invoke("section", filename=tube_path.name, format="dxf")).structuredContent
+        pairs = Path(cad["path"]).read_text().splitlines()
+        tags = list(zip(pairs[::2], pairs[1::2]))
+        assert tags.count(("0","POLYLINE")) == tags.count(("0","SEQEND")) == 2
+        assert tags.count(("70","1")) == 2 and tags[-1] == ("0","EOF")
+        assert tube_path.read_bytes() == raw_tube
+        before = set(folder.iterdir())
+        for args in [dict(filename=block_name, offset=6), dict(filename=block_name, offset=-40),
+                     dict(filename="../bad.stl"), dict(filename=block_name, axis="w")]:
+            assert (await client.call_tool("sculta_section", args)).isError
+        assert set(folder.iterdir()) == before
+        print("XYZ sections, annular net area, inner perimeter, SVG and DXF passed")
 
 
 if __name__ == "__main__":

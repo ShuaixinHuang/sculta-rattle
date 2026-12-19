@@ -6,6 +6,7 @@ import base64
 import json
 from mcp.types import CallToolResult, TextContent, ImageContent
 from mesh_ops import arrays, render_views, repair_mesh, simplify_mesh
+from section_export import section_bytes
 import argparse
 from itertools import product
 from functools import lru_cache
@@ -718,6 +719,45 @@ def sculta_parametric(design: Recipe | str, changes: dict[str,Z] | None = None,
         Path(model.path).unlink(missing_ok=True)
         raise
     return Rebuilt(**model.model_dump(),recipe=Path(recipe).name,values=design.values)
+
+
+class SectionResult(BaseModel):
+    path: str
+    format: Literal["svg", "dxf"]
+    axis: str
+    offset: float
+    plane_axes: str
+    dimensions_uv: list[float]
+    contours: int
+    area: float
+    perimeter: float
+
+
+@server.tool()
+def sculta_section(filename: str, axis: Literal["x", "y", "z"] = "z",
+                   offset: Annotated[float, Field(allow_inf_nan=False)] = 0,
+                   format: Literal["svg", "dxf"] = "svg") -> SectionResult:
+    """Slice a closed OBJ or binary STL at an absolute axis coordinate in model units.
+    Use an output-directory basename. Returns net area and perimeter including holes.
+    X, Y, Z slices use YZ, ZX, XY coordinates respectively. Choose an interior plane.
+    """
+    points, faces = analysis_mesh(filename)
+    order = {"x": (1, 2, 0), "y": (2, 0, 1), "z": (0, 1, 2)}[axis]
+    # Cyclic permutations preserve winding and align the desired normal with +Z.
+    solid = validate_mesh(points[:, order], faces)
+    bounds = solid.bounding_box()
+    if not bounds[2] < offset < bounds[5]:
+        raise ValueError(f"Choose an offset strictly between {bounds[2]} and {bounds[5]}")
+    section = solid.slice(offset)
+    area = section.area()
+    loops = [np.asarray(loop, dtype=np.float64) for loop in section.to_polygons()]
+    if not loops or not math.isfinite(area) or area <= 0:
+        raise ValueError("Plane misses the solid. Choose a different offset.")
+    dims, perimeter, data = section_bytes(loops, format)
+    path = write_output("section-"+axis, format, data)
+    return SectionResult(path=path, format=format, axis=axis, offset=offset,
+                         plane_axes="".join("xyz"[i] for i in order[:2]),
+                         dimensions_uv=dims, contours=len(loops), area=area, perimeter=perimeter)
 
 
 class ProcessResult(ModelResult):
