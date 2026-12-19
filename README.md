@@ -419,6 +419,16 @@ The renderer uses a software depth buffer and screen-space shading.
 
 <a name="migration"></a>
 
+## 内置编译器 · Embedded compiler
+
+源码开发包自带 `vendor/rattle-source.pack`。解压后运行 `make compiler-source` 可离线还原固定版本的完整上游源码。首次自举仍需 Rust 工具链、Bazelisk 和依赖下载。普通 Git 检出不含大文件，默认从上游下载。
+
+On a prepared x86-64 Linux AVX2 host, run `make compiler-pack` to build the compiler and seven libraries. The target copies library files out of Bazel, checks the standalone compiler against Sculta and runs geometry tests before creating `build/Sculta-Rattle-Compiler-linux-x86_64.tar.gz`. A failed build does not produce a new package.
+
+将可信的编译器压缩包解压到项目根目录，运行 `make native-test`。存在 `vendor/rattle` 时优先使用内置工具链，无需 Bazel 或 rustup。显式指定 RATTLE_DIR 可改用外部工具链。
+
+Extract a trusted binary pack into the project root. Run `make native` to compile locally, or `make native-test` with Python 3. The loader checks bundled files with sha256sum. Checksums detect corruption but do not authenticate a download. Use only trusted packages and source. Native compilation remains experimental and uses `--unproved`.
+
 ## 渐进迁移 · Migration
 
 在已有 Rust 函数上方声明方言。默认构建只移除首行，交给 rustc 编译。原生 Rattle 目标保留首行，读取同一份源码。这样可以沿用现有测试，逐步验证迁移。

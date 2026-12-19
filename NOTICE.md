@@ -9,4 +9,4 @@ Changes dated 2026-12-19 include a shared rectangle-ring generator,
 rectangular frusta, direct OBJ output, a command-line interface and geometry tests.
 The original code and this adaptation are licensed under GPL-3.0-or-later.
 
-Rattle is a separate toolchain from Anthropic. The compiler is not distributed here.
+Rattle is a separate toolchain from Anthropic. The optional source kit embeds the unmodified anthropics/rattle source at 3237c1496bb7566637d2bacf51c67d8c984d4e56. Its licenses and notices are included separately. Native compiler packs include the Rattle LICENSE and NOTICE.

@@ -25,6 +25,15 @@ compiler-source:
 compiler:
 	@$(TOOLCHAIN) build
 
+.PHONY: compiler-pack
+compiler-pack: compiler
+	bash tools/embedded.sh pack
+
+EMBEDDED := $(if $(strip $(RATTLE_DIR)),,$(wildcard vendor/rattle))
+ifneq ($(EMBEDDED),)
+native:
+	bash tools/embedded.sh native
+else
 native: compiler
 	mkdir -p build
 	dir=$$($(TOOLCHAIN) path) && cd "$$dir" && bazel build --output_groups=code //library/{core,os,access,heap,global,alloc,std}
@@ -32,6 +41,7 @@ native: compiler
 	  --output "$(CURDIR)/build/sculta-rattle-native" --library-crates core,os,access,heap,global,alloc,std \
 	  $$(for c in core os access heap global alloc std; do echo $$c=bazel-bin/library/$$c/$$c.rti; done) \
 	  "sculta_rattle=$(CURDIR)/src/main.rt,core,std"
+endif
 
 native-test: native
 	python3 tests/geometry.py build/sculta-rattle-native

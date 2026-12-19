@@ -26,3 +26,16 @@ git -C "$dir" -c user.name=fixture -c user.email=fixture@example.invalid \
     -c commit.gpgsign=false commit --allow-empty -qm changed
 if bash "$work/tool" source 2>/dev/null; then exit 1; fi
 echo "Offline compiler source, cache and rejection checks passed"
+
+# Exercise bundled source restoration and ensure invalid binary packs fail closed.
+mkdir -p "$work/kit"/{tools,vendor/rattle}
+cp "$work/tool" "$work/kit/tools/rattle-toolchain.sh"
+cp tools/embedded.sh "$work/kit/tools/"
+git -C "$work/local source" pack-objects --stdout --all > "$work/kit/vendor/rattle-source.pack"
+unset RATTLE_SOURCE
+export RATTLE_CACHE="$work/restored"
+bash "$work/kit/tools/rattle-toolchain.sh" source
+[[ $(git -C "$RATTLE_CACHE/$rev" rev-parse HEAD) == "$rev" ]]
+echo "invalid" > "$work/kit/vendor/rattle/SHA256SUMS"
+if bash "$work/kit/tools/embedded.sh" native 2>/dev/null; then exit 1; fi
+echo "Bundled source and corrupt manifest checks passed"

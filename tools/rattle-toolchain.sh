@@ -61,7 +61,15 @@ if [[ ! -d "$release/.git" ]]; then
     trap 'rm -rf -- "$tmp"' EXIT
     if [[ -d "$source_repo" ]]; then source_repo=$(realpath "$source_repo"); fi
     git init -q "$tmp"
-    git -C "$tmp" fetch --depth=1 "$source_repo" "$revision"
+    pack="$(dirname "$0")/../vendor/rattle-source.pack"
+    if [[ -z ${RATTLE_SOURCE:-} && -f "$pack" ]]; then
+        echo "Unpacking embedded compiler sources"
+        git -C "$tmp" index-pack --stdin < "$pack"
+        git -C "$tmp" cat-file -e "$revision^{commit}"
+        git -C "$tmp" fsck --connectivity-only --no-dangling "$revision"
+    else
+        git -C "$tmp" fetch --depth=1 "$source_repo" "$revision"
+    fi
     git -C "$tmp" checkout -q --detach "$revision"
     mv "$tmp" "$release"
     trap - EXIT
