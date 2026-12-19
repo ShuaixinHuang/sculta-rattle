@@ -117,6 +117,47 @@ async def exercise(folder):
             assert reply.isError
         assert len(list(folder.iterdir()))==count
         print("Flange volume, six holes, OBJ/STL edits and rejected operations passed")
+        import base64
+        from PIL import Image
+        from io import BytesIO
+        assert {"sculta_repair", "sculta_simplify", "sculta_render"} <= {t.name for t in tools}
+
+        async def invoke(tool, **kwargs):
+            reply = await client.call_tool("sculta_"+tool, kwargs)
+            assert not reply.isError, reply.content
+            return reply
+
+        broken = folder / "broken.obj"
+        raw = prefix + "f 1 2 3\nf 1 2 4\nf 1 3 4\nf 1 2 4\nf 1 1 2\n"
+        broken.write_text(raw)
+        before = set(folder.iterdir())
+        rejected = await client.call_tool("sculta_repair", dict(filename=broken.name))
+        assert rejected.isError and set(folder.iterdir()) == before
+        fixed = (await invoke("repair", filename=broken.name, fill_small_holes=True,
+                              format="stl")).structuredContent
+        assert fixed["added_patch_triangles"] == 1
+        assert math.isclose(fixed["volume"], 1/6)
+        assert (await inspect(Path(fixed["path"]).name))["solid_check_passed"]
+        assert broken.read_text() == raw
+        sphere = (await invoke("sphere", radius=5)).structuredContent
+        sphere_name = Path(sphere["path"]).name
+        reduced = (await invoke("simplify", filename=sphere_name, target_triangles=1500)).structuredContent
+        assert 4 <= reduced["triangles"] < sphere["triangles"]
+        assert reduced["relative_volume_change"] <= .02
+        assert (await inspect(Path(reduced["path"]).name))["solid_check_passed"]
+        before = set(folder.iterdir())
+        rejected = await client.call_tool("sculta_simplify", dict(
+            filename=sphere_name, target_triangles=100, max_volume_change=0))
+        assert rejected.isError and set(folder.iterdir()) == before
+        views = await invoke("render", filename=Path(reduced["path"]).name, view_size=192)
+        png = base64.b64decode(views.content[1].data)
+        assert views.content[1].mimeType == "image/png" and Path(views.content[0].text).read_bytes() == png
+        image = Image.open(BytesIO(png))
+        assert image.size == (384,384)
+        for x in (96,288):
+            for y in (96,288):
+                assert image.getpixel((x,y)) != (15,34,46)
+        print("Repair, volume-guarded simplification and MCP PNG feedback passed")
 
 
 if __name__ == "__main__":

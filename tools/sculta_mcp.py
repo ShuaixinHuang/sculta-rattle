@@ -2,6 +2,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 import manifold3d as md
 import numpy as np
+import base64
+from mcp.types import CallToolResult, TextContent, ImageContent
+from mesh_ops import arrays, render_views, repair_mesh, simplify_mesh
 import argparse
 import math
 import struct
@@ -361,6 +364,92 @@ def sculta_compose(steps: Annotated[list[Part], Field(min_length=1,max_length=64
         data = binary_stl(vertices,faces,len(faces))
     saved = save("assembly",format,vertices,faces,data)
     return PartResult(**saved.model_dump(), volume=result.volume())
+
+
+class ProcessResult(ModelResult):
+    original_triangles: int
+    added_patch_triangles: int
+    volume: float
+    relative_volume_change: float | None
+
+
+def validate_mesh(points, triangles):
+    if not len(triangles) or not np.isfinite(points).all():
+        raise ValueError("Invalid output mesh")
+    if any(edge_counts(triangles.astype(np.int64), len(points))):
+        raise ValueError("Mesh must be closed and consistently oriented")
+    a, b, c = points[triangles].transpose(1, 0, 2)
+    if not np.all(np.any(np.cross(b-a, c-a) != 0, axis=1)):
+        raise ValueError("Degenerate triangles detected")
+    solid = md.Manifold(md.Mesh64(np.ascontiguousarray(points, dtype=np.float64),
+                                  np.ascontiguousarray(triangles, dtype=np.uint64)))
+    check_solid(solid)
+    return solid
+
+
+def save_processed(name, fmt, p, f, original_count, patches=0, source=None, limit=None):
+    if fmt == "stl":
+        # Validate the coordinates actually represented by binary STL.
+        p = p.astype(np.float32).astype(np.float64)
+        if len(np.unique(p, axis=0)) != len(p):
+            raise ValueError("STL precision merges vertices. Use OBJ.")
+    solid = validate_mesh(p, f)
+    change = None
+    if source is not None:
+        if sorted(x.genus() for x in source.decompose()) != sorted(x.genus() for x in solid.decompose()):
+            raise ValueError("Reduction changed shell topology. Increase target_triangles.")
+        change = abs(solid.volume()/source.volume()-1)
+        if change > limit:
+            raise ValueError(f"Volume change {change:.3%} exceeds {limit:.3%}. Increase target_triangles.")
+    v, faces = p.tolist(), f.tolist()
+    if fmt == "obj":
+        data = ("".join(f"v {x} {y} {z}\n" for x,y,z in v)
+                + "".join(f"f {a+1} {b+1} {c+1}\n" for a,b,c in faces)).encode()
+    else:
+        data = binary_stl(v, faces, len(faces))
+    if len(data) > 16*1024**2:
+        raise ValueError("Output exceeds the inspection limit. Choose STL or reduce triangle count.")
+    result = save(name, fmt, v, faces, data)
+    return ProcessResult(**result.model_dump(), original_triangles=original_count,
+                         added_patch_triangles=patches, volume=solid.volume(),
+                         relative_volume_change=change)
+
+
+@server.tool()
+def sculta_repair(filename: str, fill_small_holes: bool = False, format: Format = "obj") -> ProcessResult:
+    """Repair a single shell in the output folder. Weld exact positions, remove duplicate
+    and zero-area triangles, fix winding. Opt in to closing triangular and quad openings.
+    Save a new file only if the solid check passes. Up to 100000 input triangles."""
+    p, f = arrays(*read_model(filename))
+    points, faces, patches = repair_mesh(p, f, fill_small_holes)
+    return save_processed("repaired", format, points, faces, len(f), patches)
+
+
+@server.tool()
+def sculta_simplify(filename: str, target_triangles: Annotated[int, Field(ge=4, le=499999)],
+                    max_volume_change: Annotated[float, Field(ge=0, le=1, allow_inf_nan=False)] = 0.02,
+                    format: Format = "obj") -> ProcessResult:
+    """Reduce a closed mesh with quadric error metrics. Target is approximate.
+    Reject changed shell genera or excessive absolute relative volume change (default 2%).
+    Use a basename in the output directory. Saves a new file."""
+    p, f = arrays(*read_model(filename), limit=500000)
+    source = validate_mesh(p, f)
+    points, faces = simplify_mesh(p, f, target_triangles)
+    return save_processed("lod", format, points, faces, len(f), source=source, limit=max_volume_change)
+
+
+@server.tool()
+def sculta_render(filename: str, view_size: Annotated[int, Field(ge=128, le=768)] = 384) -> CallToolResult:
+    """Render a local mesh basename in front, right, top and isometric views.
+    Return the PNG directly for visual inspection and save a local copy. Up to 50000 triangles."""
+    p, f = arrays(*read_model(filename), limit=50000)
+    data = render_views(p, f, view_size)
+    with tempfile.NamedTemporaryFile(dir=OUTPUT, prefix="views-", suffix=".png", delete=False) as out:
+        out.write(data)
+    return CallToolResult(content=[
+        TextContent(type="text", text=out.name),
+        ImageContent(type="image", mimeType="image/png", data=base64.b64encode(data).decode("ascii")),
+    ])
 
 
 if __name__ == "__main__":
