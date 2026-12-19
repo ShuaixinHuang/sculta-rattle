@@ -85,7 +85,7 @@ with TemporaryDirectory() as tmp, sync_playwright() as pw:
         assert page.evaluate('zoom===1 && panX===0')
         with page.expect_download() as png:
             page.click('#png')
-        assert png.value.path().read_bytes().startswith(b'\\x89PNG')
+        assert png.value.path().read_bytes().startswith(bytes.fromhex('89504e470d0a1a0a'))
         with page.expect_download() as download:
             page.click('#export')
         mesh = download.value.path().read_bytes()
