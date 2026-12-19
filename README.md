@@ -1,8 +1,8 @@
 <h1 align="center"><img src="showcase/identity.svg" width="100%" alt="Sculta Rattle · Rust → Rattle · OBJ"></h1>
 
 <p align="center">
-  <strong>Sculta 是基于 Rattle 的开源三维建模工具。</strong> 通过 MCP 让 AI 生成参数化零件、定位齿轮干涉、分析活塞运动并导出 CSV 和 MP4。在离线 Studio 中查看大型 OBJ 和 STL 模型。<br>
-  <strong>Sculta is an open-source 3D modeling toolkit built with Rattle.</strong> Use MCP to design parametric parts with AI, trace gear interference, analyze piston motion and export CSV reports and MP4 animations. Explore large OBJ and STL models offline in Studio.
+  <strong>Sculta 是基于 Rattle 的开源三维建模工具。</strong> 通过 MCP 让 AI 生成参数化零件、定位齿轮干涉、分析多级齿轮驱动的活塞运动并导出 CSV 和 MP4。在离线 Studio 中查看大型 OBJ 和 STL 模型。<br>
+  <strong>Sculta is an open-source 3D modeling toolkit built with Rattle.</strong> Use MCP to design parametric parts with AI, trace gear interference, analyze gear-driven pistons and export CSV reports and MP4 animations. Explore large OBJ and STL models offline in Studio.
 </p>
 
 <p align="center">
@@ -75,6 +75,21 @@ Call `sculta_slider_crank` after restarting the MCP server.
 示例输出 48 帧 MP4 和 48 行数据。行程 20 mm，周期 2 秒。位移从滑块最左端算起，向右为正。设 `video` 为 false 可仅输出 CSV。再关闭 `export_csv` 可只返回摘要。
 
 The crank starts on +X and positive rpm rotates counterclockwise. The inline slider runs to the right of the pivot. Rod length must exceed crank radius. The CSV records time, unwrapped angle, crank pin coordinates, slider X, displacement from the left limit, velocity and acceleration in your length unit and seconds. Row i samples time i/fps, starting at zero. Stroke and period describe the full cycle. Peak magnitudes cover only sampled times. The schematic illustrates ideal kinematics without loads or collision checks.
+
+##### 多级齿轮驱动 · Compound gear drive
+
+> 用两级外啮合齿轮驱动活塞，输入 120 rpm。第一级 20 齿带 40 齿，第二级 24 齿带 48 齿。输出一整圈的动画和各轴转角。
+
+Pass the stages to `sculta_slider_crank` in power flow order.
+
+```json
+{"crank_radius":10,"rod_length":40,"rpm":120,"seconds":2,"fps":24,
+ "gear_stages":[{"driver":20,"driven":40},{"driver":24,"driven":48}]}
+```
+
+各轴转速依次为 +120、−60、+30 rpm，曲柄周期为 2 秒。视频中的 S0 是输入轴，最后一轴带动曲柄。CSV 新增各轴相对起始位置的累计转角。省略齿轮参数即可沿用直接驱动和原有 CSV 格式。
+
+Each external pair reverses rotation. The driven gear shares a shaft with the next driver. Use up to four pairs with 18–120 teeth per gear. Input and crank speeds are limited to ±120 rpm, excluding zero. `shaft_rpm` preserves direction and `reduction_ratio` is the absolute input speed divided by crank speed. `start_deg` sets the crank position independently of shaft travel. Indicators show angular travel at frame times and may alias at high intermediate speeds. This ideal speed model omits tooth geometry, backlash and torque.
 
 #### 行星齿轮动画 · Planetary motion
 

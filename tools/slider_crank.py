@@ -3,14 +3,33 @@
 import csv
 import io
 import math
+from fractions import Fraction
 from pathlib import Path
 from typing import Annotated, NamedTuple
 
 from PIL import Image, ImageDraw, ImageFont
-from pydantic import Field
+from pydantic import BaseModel, ConfigDict, Field
 
-from mechanical import Dim
+from mechanical import Dim, Teeth
 from motion_video import encode
+
+
+class GearStage(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    driver: Teeth
+    driven: Teeth
+
+
+def transmission(rpm, stages):
+    """Compound external pairs. The driven gear shares the next driver's shaft."""
+    ratio = Fraction(1)
+    speeds = [rpm]
+    for pair in stages:
+        ratio *= Fraction(-pair.driven, pair.driver)
+        speeds.append(rpm / float(ratio))
+    if not speeds[-1] or abs(speeds[-1]) > 120 or not math.isfinite(60/abs(speeds[-1])):
+        raise ValueError("Adjust input speed or gearing for a nonzero crank speed up to 120 rpm")
+    return speeds, abs(float(ratio))
 
 
 class Sample(NamedTuple):
@@ -45,7 +64,7 @@ def sample(radius, rod, rpm, start_deg, t):
                   omega*(dq-y), omega**2*(ddq-x))
 
 
-def render(samples, radius, rod, rpm):
+def render(samples, radius, rod, speeds):
     bg, white, gold, mint = "#091626", "#edf6ff", "#ffc36a", "#52ddca"
     scale = min(265/radius, 1540/(rod+2*radius))
     ox, oy = 960-rod*scale/2, 526
@@ -60,7 +79,7 @@ def render(samples, radius, rod, rpm):
 
     title, body = font(58), font(36)
     pen.text((95, 60), "SCULTA    /    Slider crank", fill=white, font=title)
-    pen.text((1800, 85), f"{rpm:+g} rpm", anchor="ra", fill=mint, font=body)
+    pen.text((1800, 85), f"Crank   {speeds[-1]:+.5g} rpm", anchor="ra", fill=mint, font=body)
     r = radius*scale
     pen.ellipse((ox-r, oy-r, ox+r, oy+r), outline="#51667e", width=4)
     left, right = ox+(rod-radius)*scale, ox+(rod+radius)*scale
@@ -71,6 +90,13 @@ def render(samples, radius, rod, rpm):
     for i, row in enumerate(samples):
         img = base.copy()
         draw = ImageDraw.Draw(img)
+        if len(speeds) > 1:
+            for j, speed in enumerate(speeds):
+                cx = 128+j*345
+                phase = math.tau*speed*row.seconds/60
+                draw.ellipse((cx-24, 166, cx+24, 214), outline=mint, width=4)
+                draw.line((cx, 190, cx+21*math.cos(phase), 190-21*math.sin(phase)), gold, 6)
+                draw.text((cx+36, 165), f"S{j}  {speed:+.4g}", fill=white, font=body)
         px, py = ox+row.pin_x*scale, oy-row.pin_y*scale
         sx = ox+row.slider_x*scale
         draw.rounded_rectangle((sx-70, oy-56, sx+70, oy+56), 14, fill=mint)
@@ -93,33 +119,45 @@ def register(server, write_output):
         start_deg: Annotated[float, Field(ge=-360, le=360)] = 0,
         seconds: Annotated[int, Field(ge=1, le=10)] = 2,
         fps: Annotated[int, Field(ge=12, le=30)] = 24,
+        gear_stages: Annotated[list[GearStage], Field(max_length=4)] | None = None,
         video: bool = True, export_csv: bool = True,
     ) -> dict[str, object]:
         """Animate an inline piston and export signed velocity and acceleration.
         Use one length unit. Zero angle points right. Positive rpm is counterclockwise.
+        Optional gear_stages are external driver/driven tooth counts in input order.
+        rpm drives shaft zero. start_deg sets the crank's initial angle.
         Disable video for analysis only. Peak values are sampled magnitudes."""
         if rod_length <= crank_radius:
             raise ValueError("Rod length must exceed crank radius for nonsingular full rotation")
         if not rpm:
             raise ValueError("Supply nonzero rpm")
-        rows = [sample(crank_radius, rod_length, rpm, start_deg, i/fps)
+        speeds, ratio = transmission(rpm, gear_stages or [])
+        crank_rpm = speeds[-1]
+        rows = [sample(crank_radius, rod_length, crank_rpm, start_deg, i/fps)
                 for i in range(seconds*fps)]
         csv_path = path = None
         if video:
-            data = encode(render(rows, crank_radius, rod_length, rpm), fps)
+            data = encode(render(rows, crank_radius, rod_length, speeds), fps)
             path = write_output("slider-crank", "mp4", data)
         if export_csv:
             try:
                 stream = io.StringIO()
                 writer = csv.writer(stream)
-                writer.writerow(Sample._fields)
-                writer.writerows(rows)
+                if gear_stages:
+                    columns = [f"shaft_{i}_delta_deg" for i in range(len(speeds))]
+                    writer.writerow([*Sample._fields, *columns])
+                    for row in rows:
+                        writer.writerow([*row, *(6*v*row.seconds for v in speeds)])
+                else:
+                    writer.writerow(Sample._fields)
+                    writer.writerows(rows)
                 csv_path = write_output("slider-crank", "csv", stream.getvalue().encode())
             except Exception:
                 if path:
                     Path(path).unlink(missing_ok=True)
                 raise
         return dict(path=path, csv_path=csv_path, frames=len(rows), fps=fps,
-                    stroke=2*crank_radius, period_seconds=60/abs(rpm),
+                    shaft_rpm=speeds, crank_rpm=crank_rpm, reduction_ratio=ratio,
+                    stroke=2*crank_radius, period_seconds=60/abs(crank_rpm),
                     sampled_peak_speed=max(abs(s.velocity) for s in rows),
                     sampled_peak_acceleration=max(abs(s.acceleration) for s in rows))
