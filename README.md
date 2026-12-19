@@ -1,8 +1,8 @@
 <h1 align="center"><img src="showcase/identity.svg" width="100%" alt="Sculta Rattle · Rust → Rattle · OBJ"></h1>
 
 <p align="center">
-  <strong>Sculta 是基于 Rattle 的开源三维建模工具。</strong> 通过 MCP 让 AI 生成参数化零件、定位齿轮干涉、导出 CSV 报告和行星齿轮动画。在离线 Studio 中查看大型 OBJ 和 STL 模型。<br>
-  <strong>Sculta is an open-source 3D modeling toolkit built with Rattle.</strong> Use MCP to design parametric parts with AI, trace gear interference, export CSV reports and animate planetary gears. Explore large OBJ and STL models offline in Studio.
+  <strong>Sculta 是基于 Rattle 的开源三维建模工具。</strong> 通过 MCP 让 AI 生成参数化零件、定位齿轮干涉、分析活塞运动并导出 CSV 和 MP4。在离线 Studio 中查看大型 OBJ 和 STL 模型。<br>
+  <strong>Sculta is an open-source 3D modeling toolkit built with Rattle.</strong> Use MCP to design parametric parts with AI, trace gear interference, analyze piston motion and export CSV reports and MP4 animations. Explore large OBJ and STL models offline in Studio.
 </p>
 
 <p align="center">
@@ -61,6 +61,20 @@ Each tool accepts `format` (OBJ by default, or STL). Use one length unit through
 - The 20° spur gear uses sampled involute flanks and simplified roots. Planetary output includes sun, planet and ring files. Pass the returned `parts` directly to `sculta_assemble`. The example gives a 60-tooth ring and a nominal 3.5:1 ratio with fixed ring, sun input and carrier output. The static meshes omit the carrier and shafts. Use `sculta_planetary_motion` for a motion preview.
 - Fastener kinds are `bolt`, `nut` and `washer`. Specify shank diameter and length for bolts or through-hole diameter and thickness for nuts and washers. Outer is hex width across flats or washer diameter. Bolt head height is 0.65 times shank diameter. Threads are omitted.
 - The bearing uses separate balls and straight rings without a cage or grooves. The spring has open coils and flat section caps. Flanges return hole centers for placing fasteners.
+
+#### 曲柄滑块 · Slider crank
+
+> 用半径 10 mm 的曲柄和长 40 mm 的连杆驱动活塞，每分钟 30 转。导出一整圈动画和逐帧运动数据。
+
+Call `sculta_slider_crank` after restarting the MCP server.
+
+```json
+{"crank_radius":10,"rod_length":40,"rpm":30,"start_deg":0,"seconds":2,"fps":24}
+```
+
+示例输出 48 帧 MP4 和 48 行数据。行程 20 mm，周期 2 秒。位移从滑块最左端算起，向右为正。设 `video` 为 false 可仅输出 CSV。再关闭 `export_csv` 可只返回摘要。
+
+The crank starts on +X and positive rpm rotates counterclockwise. The inline slider runs to the right of the pivot. Rod length must exceed crank radius. The CSV records time, unwrapped angle, crank pin coordinates, slider X, displacement from the left limit, velocity and acceleration in your length unit and seconds. Row i samples time i/fps, starting at zero. Stroke and period describe the full cycle. Peak magnitudes cover only sampled times. The schematic illustrates ideal kinematics without loads or collision checks.
 
 #### 行星齿轮动画 · Planetary motion
 
