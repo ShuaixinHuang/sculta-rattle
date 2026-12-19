@@ -1,10 +1,12 @@
-# Sculta · Rust → Rattle
+# Sculta Rattle · Rust → Rattle
+
+**[▶ 中文宣传片](https://raw.githubusercontent.com/ShuaixinHuang/sculta-rattle/main/showcase/promo/Sculta-Rattle-Promo-ZH.mp4)**　·　**[▶ English trailer](https://raw.githubusercontent.com/ShuaixinHuang/sculta-rattle/main/showcase/promo/Sculta-Rattle-Promo-EN.mp4)**　·　60 s · 1080p
 
 **一份源码，两条编译路径。** 用 Rattle 的 Rust 方言逐个函数迁移几何内核，保留现有的 Rust 类型、循环和测试。修改一次 [`src/main.rt`](src/main.rt)，无需同步维护第二份实现。
 
 **One source, two compiler paths.** Rattle’s Rust dialect lets you migrate a geometry kernel one function at a time. Keep your Rust types, loops and tests, and maintain a single implementation.
 
-[迁移示例 · Migration](#migration)　·　[实测数据 · Benchmarks](#box-benchmarks)　·　[全部视频 · All 12 MP4s](showcase/films)　·　[快速开始 · Quick start](#build-and-run)
+[迁移示例 · Migration](#migration)　·　[实测数据 · Benchmarks](#box-benchmarks)　·　[模型视频 · 12 model clips](showcase/films)　·　[快速开始 · Quick start](#build-and-run)
 
 | [**Aureon**](showcase/films/Aureon.mp4) | [**Vektor**](showcase/films/Vektor.mp4) |
 |:---:|:---:|
@@ -12,17 +14,17 @@
 
 *双铠甲展示 · Armor studies　/　2160 × 2160 · 60 fps · 10 s　/　点击动图打开高清版 · Select a preview for the full clip.*
 
-## Sculta vs. Forma
+## Sculta Rattle vs. Sculta
 
-| 盒体基准 · Box benchmark | Forma · Rust | Sculta · Rust dialect | 结果 · Result |
+| 盒体基准 · Box benchmark | Sculta 原版 · Original | Sculta Rattle | 结果 · Result |
 | :--- | ---: | ---: | :--- |
 | 生成 50 万个盒体 · Generate 500,000 boxes | 200.33 ms | 7.13 ms | **28.1×** 吞吐量 · throughput |
 | 生成并写出 3 万条 OBJ · Generate and write 30,000 OBJ records | 91.92 ms | 78.20 ms | **−14.9%** 耗时 · elapsed time |
 | 逐字节比较 · Byte comparison | 7,986,056 B | 7,986,056 B | **10/10** 轮完全一致 · identical files |
 
-两种实现均由 **rustc** 编译，数据不代表原生 Rattle 编译器的速度。Sculta 直接填充定长数组，省去 Forma 构造通用网格和转换数据的开销。文件格式化与写盘占了大部分时间，因此导出提速较小。
+两种实现均由 **rustc** 编译，数据不代表原生 Rattle 编译器的速度。Sculta Rattle 直接填充定长数组，省去原版 Sculta 构造通用网格和转换数据的开销。文件格式化与写盘占了大部分时间，因此导出提速较小。
 
-**rustc compiled both implementations.** Sculta fills fixed-size arrays directly, skipping Forma’s general mesh construction and conversion. Formatting and I/O account for much of the export time. These results measure the box implementation only. Native Rattle performance remains unverified.
+**rustc compiled both implementations.** Sculta Rattle fills fixed-size arrays directly, skipping the original Sculta implementation’s general mesh construction and conversion. Formatting and I/O account for much of the export time. These results measure the box implementation only. Native Rattle performance remains unverified.
 
 [296 条原始记录 · Raw measurements](benchmarks/box/raw.csv) · [中位数 · Medians](benchmarks/box/summary.csv) · [环境 · Environment](benchmarks/box/environment.txt)
 
