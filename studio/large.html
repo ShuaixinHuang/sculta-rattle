@@ -11,9 +11,11 @@ canvas{width:100%;flex:1;min-height:0;touch-action:none;background:radial-gradie
 #info{overflow-wrap:anywhere;flex:auto}small{color:#9eb8c6}progress{width:100%;accent-color:#65e4c6}
 </style>
 <header><b>◇ SCULTA</b><label>导入模型<input id="pick" type="file" accept=".obj,.stl" hidden></label>
-<button id="cancel" hidden>取消</button><button id="fit">复位</button><button id="minus">−</button><button id="plus">＋</button></header>
+<button id="cancel" hidden>取消</button><button id="fit">复位</button><button id="minus">−</button><button id="plus">＋</button><select id="preset" aria-label="标准视角" style="font:inherit;color:inherit;background:#203b49;padding:8px;border-radius:8px">
+<option value="iso">轴测</option><option value="front">正视</option><option value="top">俯视</option><option value="right">右视</option></select>
+<button id="png" disabled>截图 PNG</button><button id="export" disabled>导出 STL</button></header>
 <canvas id="view"></canvas>
-<footer><progress id="progress" hidden></progress><span id="info" role="status">选择或拖入 OBJ / 二进制 STL · 文件仅在本机处理</span><small>拖动旋转 · 滚轮缩放</small></footer>
+<footer><progress id="progress" hidden></progress><span id="info" role="status">选择或拖入 OBJ / 二进制 STL · 文件仅在本机处理</span><small>拖动旋转 · Shift 拖动平移 · 双指平移缩放</small></footer>
 <script>
 'use strict';
 function readMesh(){
@@ -118,13 +120,13 @@ function init(){
   }
   shader(gl.VERTEX_SHADER,`#version 300 es
     layout(location=0) in vec3 pos;
-    uniform vec3 center; uniform vec3 scale; uniform vec4 rotation;
+    uniform vec2 pan; uniform vec3 center; uniform vec3 scale; uniform vec4 rotation;
     out vec3 p;
     void main(){
       vec3 v=(pos-center)*scale.z;
       float t=dot(v.xy,rotation.yx);
       p=vec3(v.x*rotation.x-v.y*rotation.y,v.z*rotation.z+t*rotation.w,t*rotation.z-v.z*rotation.w);
-      gl_Position=vec4(p.xy*scale.xy,p.z,1.);
+      gl_Position=vec4(p.xy*scale.xy+pan,p.z,1.);
     }`);
   shader(gl.FRAGMENT_SHADER,`#version 300 es
     precision highp float;
@@ -148,6 +150,7 @@ function draw(){
     gl.viewport(0,0,w,h);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
     if(!scene)return;
     const u=name=>gl.getUniformLocation(program,name);
+    gl.uniform2f(u('pan'),panX,panY);
     gl.uniform3fv(u('center'),scene.center);
     gl.uniform3f(u('scale'),zoom*Math.min(1,h/w),zoom*Math.min(1,w/h),scene.factor);
     gl.uniform4f(u('rotation'),Math.cos(yaw),Math.sin(yaw),Math.cos(pitch),Math.sin(pitch));
@@ -163,12 +166,19 @@ function stop(){
   worker=null;$('progress').hidden=$('cancel').hidden=true;
 }
 function clearMesh(){
-  stop();scene=null;
+  stop();scene=null;$('export').textContent='导出 STL';
+  $('png').disabled=$('export').disabled=true;
   for(const [buf] of parts)gl.deleteBuffer(buf);
   parts=[];draw();
 }
 function fail(message){clearMesh();say(message)}
-function fit(){yaw=-.55;pitch=.42;zoom=1;draw()}
+let panX=0,panY=0,baseName='model';
+function fit(view='iso'){
+  $('preset').value=view;
+  [yaw,pitch]={iso:[-.55,.42],front:[0,0],top:[0,Math.PI/2],right:[Math.PI/2,0]}[view];
+  panX=panY=0;zoom=1;draw();
+}
+$('preset').onchange=e=>fit(e.target.value);
 function openMesh(file){
   if(!file)return;
   clearMesh();
@@ -196,6 +206,8 @@ function openMesh(file){
         stop();
         const span=m.hi.map((x,i)=>x-m.lo[i]);
         scene={center:m.lo.map((x,i)=>x+span[i]/2),factor:1.83/(Math.hypot(...span)||1)};
+        baseName=file.name.replace(/\.[^.]+$/,'')||'model';
+        $('png').disabled=$('export').disabled=false;
         fit();say(file.name+' · '+m.triangles.toLocaleString('en-US')+' 三角面 · '+span.map(n=>+n.toPrecision(5)).join(' × '));
       }
     };
@@ -206,16 +218,81 @@ $('pick').onchange=e=>{openMesh(e.target.files[0]);e.target.value=''};
 document.ondragover=e=>e.preventDefault();
 document.ondrop=e=>{e.preventDefault();openMesh(e.dataTransfer.files[0])};
 $('cancel').onclick=()=>fail('已取消');
-$('fit').onclick=fit;
+$('fit').onclick=()=>fit();
 function scale(f){zoom=Math.max(.1,Math.min(100,zoom*f));draw()}
 $('plus').onclick=()=>scale(1.3);$('minus').onclick=()=>scale(1/1.3);
 canvas.onwheel=e=>{e.preventDefault();scale(e.deltaY>0?.88:1.14)};
-let last;
-canvas.onpointerdown=e=>{canvas.setPointerCapture(e.pointerId);last=[e.clientX,e.clientY]};
+const fingers=new Map();
+function gesture(){
+  const [a,b]=fingers.values();
+  if(!b)return [...a,0];
+  return [(a[0]+b[0])/2,(a[1]+b[1])/2,Math.hypot(a[0]-b[0],a[1]-b[1])];
+}
+canvas.onpointerdown=e=>{
+  canvas.setPointerCapture(e.pointerId);
+  fingers.set(e.pointerId,[e.clientX,e.clientY]);
+};
+canvas.onpointerup=canvas.onpointercancel=canvas.onlostpointercapture=e=>fingers.delete(e.pointerId);
 canvas.onpointermove=e=>{
-  if(!canvas.hasPointerCapture(e.pointerId))return;
-  yaw+=(e.clientX-last[0])*.009;pitch+=(e.clientY-last[1])*.009;
-  last=[e.clientX,e.clientY];draw();
+  if(!fingers.has(e.pointerId))return;
+  const [x,y,d]=gesture();
+  fingers.set(e.pointerId,[e.clientX,e.clientY]);
+  const [u,v,r]=gesture();
+  if(fingers.size>1||e.shiftKey){
+    panX+=2*(u-x)/canvas.clientWidth;
+    panY-=2*(v-y)/canvas.clientHeight;
+    if(d>1&&r>1)scale(r/d);
+  }else{
+    yaw+=(u-x)*.009;pitch+=(v-y)*.009;
+    $('preset').selectedIndex=-1;
+  }
+  draw();
+};
+function save(blob,name){
+  if(!blob){say('无法生成文件');return}
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(blob);a.download=name;a.click();
+  setTimeout(()=>URL.revokeObjectURL(a.href),60000);
+}
+$('png').onclick=()=>{
+  const name=baseName+'.png';
+  draw();
+  requestAnimationFrame(()=>canvas.toBlob(blob=>save(blob,name)));
+};
+// Read the untransformed triangles one buffer at a time. View changes never
+// enter the coordinates, and the file retains the source units.
+function encodeBlock(buf,count){
+  const xyz=new Float32Array(count*3);
+  gl.bindBuffer(gl.ARRAY_BUFFER,buf);
+  gl.getBufferSubData(gl.ARRAY_BUFFER,0,xyz);
+  if(gl.getError()!==gl.NO_ERROR)throw Error('读取几何数据失败');
+  const data=new DataView(new ArrayBuffer(count/3*50));
+  for(let i=0,j=0;i<xyz.length;i+=9,j+=50){
+    const a=xyz[i+3]-xyz[i],b=xyz[i+4]-xyz[i+1],c=xyz[i+5]-xyz[i+2];
+    const d=xyz[i+6]-xyz[i],e=xyz[i+7]-xyz[i+1],f=xyz[i+8]-xyz[i+2];
+    const x=b*f-c*e,y=c*d-a*f,z=a*e-b*d,n=Math.hypot(x,y,z)||1;
+    data.setFloat32(j,x/n,true);data.setFloat32(j+4,y/n,true);data.setFloat32(j+8,z/n,true);
+    for(let k=0;k<9;k++)data.setFloat32(j+12+4*k,xyz[i+k],true);
+  }
+  return new Blob([data]);
+}
+$('export').onclick=async()=>{
+  const current=scene, name=baseName+'.stl', header=new DataView(new ArrayBuffer(84));
+  const total=parts.reduce((n,p)=>n+p[1]/3,0);
+  if(total>0xffffffff){say('三角面数量超出 STL 上限');return}
+  header.setUint32(80,total,true);
+  const chunks=[header],button=$('export');
+  button.disabled=true;
+  try{
+    for(let i=0;i<parts.length;i++){
+      if(current!==scene)return;
+      chunks.push(encodeBlock(...parts[i]));
+      button.textContent=Math.round((i+1)*100/parts.length)+'%';
+      await new Promise(resolve=>setTimeout(resolve,0));
+    }
+    if(current===scene)save(new Blob(chunks,{type:'model/stl'}),name);
+  }catch(e){say(e.message)}
+  finally{if(current===scene){button.disabled=false;button.textContent='导出 STL'}}
 };
 canvas.onwebglcontextlost=e=>{e.preventDefault();program=null;fail('图形设备已重置，请重新打开模型')};
 new ResizeObserver(draw).observe(canvas);
