@@ -2,6 +2,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 import manifold3d as md
 import numpy as np
+import base64
+from mcp.types import CallToolResult, TextContent, ImageContent
+from mesh_ops import arrays, render_views, repair_mesh, simplify_mesh
 import argparse
 from itertools import product
 from functools import lru_cache
@@ -37,7 +40,18 @@ class ModelResult(BaseModel):
     bytes: int
 
 
-def binary_stl(vertices, faces, count):
+def stl_points(vertices):
+    # STL has no indices. Its float32 coordinates must distinguish each vertex.
+    with np.errstate(over="ignore"):
+        points = np.asarray(vertices, dtype=np.float32).astype(np.float64)
+    if not np.isfinite(points).all() or len(np.unique(points, axis=0)) != len(points):
+        raise ValueError("STL precision loses vertex coordinates. Move closer to origin or use OBJ.")
+    return points
+
+
+def binary_stl(vertices, faces, count, *, checked=False):
+    if not checked:
+        vertices = stl_points(vertices).tolist()
     data = bytearray(84 + count * 50)
     struct.pack_into("<I", data, 80, count)
     offset = 84
@@ -50,7 +64,7 @@ def binary_stl(vertices, faces, count):
             n = (y*w-z*v, z*u-x*w, x*v-y*u)
             length = math.hypot(*n)
             if not length:
-                raise ValueError("Degenerate triangle")
+                raise ValueError("Degenerate triangle at STL precision. Use OBJ.")
             struct.pack_into("<12fH", data, offset, *(t/length for t in n), *a, *b, *c, 0)
             offset += 50
     return data
@@ -80,18 +94,27 @@ def generate(shape, fmt, *args):
     return save(shape,fmt,vertices,faces,data)
 
 
+def write_output(prefix, suffix, data):
+    OUTPUT.mkdir(parents=True, exist_ok=True)
+    path = None
+    try:
+        with tempfile.NamedTemporaryFile(dir=OUTPUT, prefix=prefix+"-", suffix="."+suffix,
+                                         delete=False) as out:
+            path = Path(out.name)
+            if out.write(data) != len(data):
+                raise OSError("Incomplete output")
+        return str(path)
+    except Exception:
+        if path is not None:
+            path.unlink(missing_ok=True)
+        raise
+
+
 def save(shape,fmt,vertices,faces,data):
     triangles = sum(len(f)-2 for f in faces)
     dimensions = [max(axis)-min(axis) for axis in zip(*vertices)]
-    OUTPUT.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(dir=OUTPUT, prefix=shape+"-", suffix="."+fmt, delete=False) as out:
-        try:
-            out.write(data)
-            out.flush()
-        except OSError:
-            Path(out.name).unlink(missing_ok=True)
-            raise
-    return ModelResult(path=out.name, format=fmt, dimensions_xyz=dimensions, vertices=len(vertices),
+    filename = write_output(shape,fmt,data)
+    return ModelResult(path=filename, format=fmt, dimensions_xyz=dimensions, vertices=len(vertices),
                 faces=len(faces), triangles=triangles, bytes=len(data))
 
 
@@ -189,6 +212,8 @@ def read_model(name):
             raise ValueError("Invalid binary STL")
         index, faces = {}, []
         for record in struct.iter_unpack("<12x9f2x", memoryview(data)[84:]):
+            if not all(map(math.isfinite,record)):
+                raise ValueError("Non-finite STL coordinates")
             faces.append([index.setdefault(record[i:i+3],len(index)) for i in (0,3,6)])
         return list(index), faces
     vertices, faces = [], []
@@ -200,7 +225,10 @@ def read_model(name):
         if tag == b"v":
             if len(values) != 3:
                 raise ValueError("Expected XYZ coordinates")
-            vertices.append(tuple(map(float,values)))
+            point = tuple(map(float,values))
+            if not all(map(math.isfinite, point)):
+                raise ValueError("Non-finite OBJ coordinates")
+            vertices.append(point)
         elif tag == b"f":
             ids = [int(x.split(b"/")[0]) for x in values]
             face = [i-1 if i>0 else len(vertices)+i for i in ids]
@@ -658,17 +686,95 @@ def sculta_parametric(design: Recipe | str, changes: dict[str,Z] | None = None,
     if len(payload)>2000000:
         raise ValueError("Design exceeds 2 MB")
     model = sculta_compose([Part.model_validate(row) for row in rows], format)
-    recipe_path = None
     try:
-        with tempfile.NamedTemporaryFile(dir=OUTPUT,prefix="design-",suffix=".json",delete=False) as out:
-            recipe_path = Path(out.name)
-            out.write(payload)
-    except OSError:
-        if recipe_path is not None:
-            recipe_path.unlink(missing_ok=True)
+        recipe = write_output("design","json",payload)
+    except Exception:
         Path(model.path).unlink(missing_ok=True)
         raise
-    return Rebuilt(**model.model_dump(),recipe=Path(out.name).name,values=design.values)
+    return Rebuilt(**model.model_dump(),recipe=Path(recipe).name,values=design.values)
+
+
+class ProcessResult(ModelResult):
+    original_triangles: int
+    added_patch_triangles: int
+    volume: float
+    relative_volume_change: float | None
+
+
+def validate_mesh(points, triangles):
+    if not len(triangles) or not np.isfinite(points).all():
+        raise ValueError("Invalid output mesh")
+    if any(edge_counts(triangles.astype(np.int64), len(points))):
+        raise ValueError("Mesh must be closed and consistently oriented")
+    a, b, c = points[triangles].transpose(1, 0, 2)
+    if not np.all(np.any(np.cross(b-a, c-a) != 0, axis=1)):
+        raise ValueError("Degenerate triangles detected")
+    solid = md.Manifold(md.Mesh64(np.ascontiguousarray(points, dtype=np.float64),
+                                  np.ascontiguousarray(triangles, dtype=np.uint64)))
+    check_solid(solid)
+    return solid
+
+
+def save_processed(name, fmt, p, f, original_count, patches=0, source=None, limit=None):
+    if fmt == "stl":
+        # Validate the coordinates actually represented by binary STL.
+        p = stl_points(p)
+    solid = validate_mesh(p, f)
+    change = None
+    if source is not None:
+        if sorted(x.genus() for x in source.decompose()) != sorted(x.genus() for x in solid.decompose()):
+            raise ValueError("Reduction changed shell topology. Increase target_triangles.")
+        change = abs(solid.volume()/source.volume()-1)
+        if change > limit:
+            raise ValueError(f"Volume change {change:.3%} exceeds {limit:.3%}. Increase target_triangles.")
+    v, faces = p.tolist(), f.tolist()
+    if fmt == "obj":
+        data = ("".join(f"v {x} {y} {z}\n" for x,y,z in v)
+                + "".join(f"f {a+1} {b+1} {c+1}\n" for a,b,c in faces)).encode()
+    else:
+        data = binary_stl(v, faces, len(faces), checked=True)
+    if len(data) > 16*1024**2:
+        raise ValueError("Output exceeds the inspection limit. Choose STL or reduce triangle count.")
+    result = save(name, fmt, v, faces, data)
+    return ProcessResult(**result.model_dump(), original_triangles=original_count,
+                         added_patch_triangles=patches, volume=solid.volume(),
+                         relative_volume_change=change)
+
+
+@server.tool()
+def sculta_repair(filename: str, fill_small_holes: bool = False, format: Format = "obj") -> ProcessResult:
+    """Repair a single shell in the output folder. Weld exact positions, remove duplicate
+    and zero-area triangles, fix winding. Opt in to closing triangular and quad openings.
+    Save a new file only if the solid check passes. Up to 100000 input triangles."""
+    p, f = arrays(*read_model(filename))
+    points, faces, patches = repair_mesh(p, f, fill_small_holes)
+    return save_processed("repaired", format, points, faces, len(f), patches)
+
+
+@server.tool()
+def sculta_simplify(filename: str, target_triangles: Annotated[int, Field(ge=4, le=499999)],
+                    max_volume_change: Annotated[float, Field(ge=0, le=1, allow_inf_nan=False)] = 0.02,
+                    format: Format = "obj") -> ProcessResult:
+    """Reduce a closed mesh with quadric error metrics. Target is approximate.
+    Reject changed shell genera or excessive absolute relative volume change (default 2%).
+    Use a basename in the output directory. Saves a new file."""
+    p, f = arrays(*read_model(filename), limit=500000)
+    source = validate_mesh(p, f)
+    points, faces = simplify_mesh(p, f, target_triangles)
+    return save_processed("lod", format, points, faces, len(f), source=source, limit=max_volume_change)
+
+
+@server.tool()
+def sculta_render(filename: str, view_size: Annotated[int, Field(ge=128, le=768)] = 384) -> CallToolResult:
+    """Render a local mesh basename in front, right, top and isometric views.
+    Return the PNG directly for visual inspection and save a local copy. Up to 50000 triangles."""
+    p, f = arrays(*read_model(filename), limit=50000)
+    data = render_views(p, f, view_size)
+    image_path = write_output("views","png",data)
+    return CallToolResult(content=[
+        TextContent(type="text", text=image_path),
+        ImageContent(type="image", mimeType="image/png", data=base64.b64encode(data).decode("ascii")),
+    ])
 
 
 if __name__ == "__main__":

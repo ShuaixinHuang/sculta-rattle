@@ -42,6 +42,20 @@ The corresponding call is `sculta_pipe` with `{"outer_radius":12,"inner_radius":
 Other tools: `sculta_box`, `sculta_frustum`, `sculta_cylinder`, `sculta_cone`, `sculta_sphere`, `sculta_torus`, `sculta_revolve`.
 All eight save unique local files (OBJ by default, binary STL on request) and return the path, byte size, XYZ extents and mesh counts. Output defaults to `build/models`. Units are chosen by the caller. Open the saved path in Studio for preview. The server can also edit local solids using the following tool.
 
+#### 修复、减面与四视图 · Repair, simplification and previews
+
+> 检查输出目录中的 part.obj。修正重复面和法线，保留设计开口。对闭合模型尝试减到 1500 个三角面，体积变化控制在 2% 内。对结果重新检查尺寸，返回正视、右视、俯视和轴测图。
+
+Update dependencies with `.venv/bin/python -m pip install -r tools/requirements-mcp.txt` and restart the MCP client. Use only basenames in the configured output directory. Inputs retain the 16 MiB file limit. Each successful operation saves a new file.
+
+| Tool | Example arguments | Behavior |
+| --- | --- | --- |
+| `sculta_repair` | `{"filename":"part.obj","fill_small_holes":false}` | Weld identical coordinates, remove duplicate and zero-area triangles and fix winding on a single shell. Up to 100k triangles. Open meshes fail unless explicitly patched. |
+| `sculta_simplify` | `{"filename":"part.obj","target_triangles":1500,"max_volume_change":0.02}` | Quadric reduction for closed solids up to 500k triangles. Returns actual count and relative volume change. Rejects changes in the list of shell genera. |
+| `sculta_render` | `{"filename":"part.obj","view_size":384}` | CPU depth-buffer preview for up to 50k triangles. Each view is 128–768 pixels. Returns a PNG image and its local path. |
+
+Repair and reduction accept `"format":"stl"` or default to OBJ. Enable `fill_small_holes` only for unintended triangular or quadrilateral openings. Recheck dimensions with `sculta_inspect` since a volume tolerance does not bound local surface error. The image helps a vision-capable client review geometry. It contains no textures.
+
 #### 模型检测与尺寸验收 · Mesh inspection
 
 > 请生成 40 × 24 × 12 的盒体，导出 STL。取返回路径中的文件名，用 sculta_inspect 按 0.01 的绝对公差检查尺寸，报告面积、体积和是否有开口。
@@ -83,7 +97,9 @@ Call `sculta_compose` with these arguments. Sculta generates the primitives and 
 ]}
 ```
 
-Use a dedicated output directory containing only models the client may read. Replace flange.stl with the actual basename. Inputs must be closed, consistently outward, non-self-intersecting solids (OBJ triangles/convex quads or binary STL, ≤16 MiB). No repair or self-intersection check. Each operand is scaled, rotated in degrees around XYZ, translated, then optionally repeated around world Z. Copies form a union before the step. Up to 64 steps, 128 instances and 500,000 triangles per operand/result. Output is a new mesh without materials or feature history. Volume is in cubic model units before STL float32 conversion.
+Use a dedicated output directory containing only models the client may read. Replace flange.stl with the actual basename. Inputs must be closed, consistently outward, non-self-intersecting solids (OBJ triangles/convex quads or binary STL, ≤16 MiB). No repair or self-intersection check. Each operand is scaled, rotated in degrees around XYZ, translated, then optionally repeated around world Z. Copies form a union before the step. Up to 64 steps, 128 instances and 500,000 triangles per operand/result. Output is a new mesh without materials or feature history. Volume is in cubic model units before STL float32 conversion. MCP rejects STL exports if rounding merges vertices or collapses a triangle. Move the model closer to the origin or export OBJ.
+
+如果单精度舍入导致顶点重合或三角形退化，MCP 会拒绝导出 STL。请将模型移近原点，或使用 OBJ 保留坐标精度。
 
 #### 雕刻与机械加工 · Engraving and machining
 
