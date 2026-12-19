@@ -52,3 +52,10 @@ studio: showcase-test
 
 studio-test: studio
 	python3 tests/studio.py
+
+.PHONY: mcp mcp-test
+mcp: $(BIN)
+	@python3 tools/sculta_mcp.py
+
+mcp-test: $(BIN)
+	python3 tests/mcp_stdio.py

@@ -9,6 +9,39 @@
   <a href="#films">宣传片 · Films</a>　/　<a href="#build-and-run">快速开始 · Quick start</a>　/　<a href="#box-benchmarks">性能 · Benchmarks</a>　/　<a href="#gallery">模型 · Gallery</a>　/　<a href="#migration">迁移 · Migration</a>
 </p>
 
+### 让 AI 直接建模 · Local MCP server
+
+在本机克隆仓库后执行以下命令。需要 GNU Make、rustc 和 Python 3.10+。  
+Run from the repository root. The server uses local stdio and the compiled Sculta CLI.
+
+```sh
+python3 -m venv .venv
+.venv/bin/python -m pip install -r tools/requirements-mcp.txt
+make
+.venv/bin/python tests/mcp_stdio.py
+```
+
+在支持本地 stdio 的客户端配置中加入以下条目，将路径替换为实际绝对路径，重启客户端。  
+For clients using `mcpServers`, replace the paths and restart the client.
+
+```json
+{
+  "mcpServers": {
+    "sculta": {
+      "command": "/absolute/path/sculta-rattle/.venv/bin/python",
+      "args": ["/absolute/path/sculta-rattle/tools/sculta_mcp.py",
+               "--output-dir", "/absolute/path/sculta-models"]
+    }
+  }
+}
+```
+
+> 用 Sculta 生成外径 24、内径 18、高 30 的空心管，96 段，导出 STL，告诉我保存位置。
+
+The corresponding call is `sculta_pipe` with `{"outer_radius":12,"inner_radius":9,"height":30,"segments":96,"format":"stl"}`.
+Other tools: `sculta_box`, `sculta_frustum`, `sculta_cylinder`, `sculta_cone`, `sculta_sphere`, `sculta_torus`, `sculta_revolve`.
+All eight save unique local files (OBJ by default, binary STL on request) and return the path, byte size, XYZ extents and mesh counts. Output defaults to `build/models`. Units are chosen by the caller. Open the saved path in Studio for preview. The server handles geometry generation only and exposes no arbitrary command or file-reading tools.
+
 ### 大模型导入 · Large mesh viewer
 
 下载下方 Studio 压缩包，解压并打开 `index.html`，点击「导入大模型」。拖入 OBJ 或二进制 STL，用双指缩放和平移，或按住 Shift 拖动平移。可切换正视、俯视、右视和轴测视角，保存透明背景 PNG，或按原坐标导出二进制 STL。所有处理均在本机完成。
