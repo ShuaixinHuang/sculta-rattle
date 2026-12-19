@@ -25,3 +25,16 @@ native-test: native
 
 clean:
 	rm -rf build
+
+.PHONY: showcase-test showcase-video
+showcase-test:
+	mkdir -p build
+	python3 showcase/check.py
+
+build/depth.so: showcase/depth.cpp
+	mkdir -p build
+	$(CXX) -std=c++17 -O3 -shared -fPIC $< -o $@
+
+showcase-video: showcase-test build/depth.so
+	set -o pipefail; python3 showcase/render.py | ffmpeg -y -loglevel error -f rawvideo -pix_fmt rgb24 -s 1920x1080 -r 25 -i - -an -c:v libx264 -threads 4 -preset veryfast -crf 24 -pix_fmt yuv420p build/silent.mp4
+	ffmpeg -y -loglevel error -i build/silent.mp4 -i build/music.wav -c:v copy -c:a aac -movflags faststart showcase/Sculta-Rattle.mp4

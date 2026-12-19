@@ -39,3 +39,43 @@ The suite compares OBJ examples, checks every directed edge against its reverse,
 ## License
 
 GPL-3.0-or-later. See [LICENSE](LICENSE) and [source attribution](NOTICE.md).
+
+## Rattle migration showcase
+
+[Watch the 36-second demo (MP4, Chinese)](showcase/Sculta-Rattle.mp4) · [Model generator](showcase/models.py) · [Renderer](showcase/render.py)
+
+The port extends the original Rust box routine with a shared frustum path and CLI.
+The three original mechs are external assemblies of the two example meshes.
+The Python showcase scales, rotates and places each part. It does not execute
+a native Rattle binary or prove geometry properties.
+
+From the repository root on Linux, use Python 3.10+ with NumPy and Pillow 10+.
+Rendering also requires a C++17 compiler, FFmpeg with libx264 and AAC, and
+Debian fonts-noto-cjk and fonts-dejavu-core in the default system locations.
+
+```sh
+make showcase-test    # regenerate build/*.obj and *.mtl, check exported faces
+make showcase-video   # rebuild showcase/Sculta-Rattle.mp4 with original audio
+```
+
+Kite (394 parts), Bastion (370) and Pulse (366) have 6,780 quads total.
+Tests verify indices, reverse edge pairs and outward winding per convex part.
+Parts may intersect. This is not a watertight union or a printability test.
+The renderer uses a software depth buffer and screen-space shading.
+
+### Measuring the migration
+
+[Rattle's 10x debug build and sub-100 ms incremental targets](https://github.com/anthropics/rattle)
+are language goals. No speedup is claimed here. Contracts and proofs remain future work.
+Once both builds pass their suites, compare identical CLI workloads:
+
+```sh
+make test
+make native-test RATTLE_DIR=/absolute/path/to/rattle/rattle
+python3 tests/compare_cli.py build/sculta-rattle build/sculta-rattle-native --rounds 50
+```
+
+The script checks exact stdout equality, alternates execution order and reports
+median wall time including startup and stdout capture. This measures two builds
+of the port, not historical Forma, compiler speed or isolated geometry throughput.
+Record CPU, OS, toolchain revisions and optimization flags alongside any results.

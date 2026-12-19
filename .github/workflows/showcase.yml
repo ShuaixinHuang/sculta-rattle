@@ -1,0 +1,29 @@
+name: Geometry and showcase tests
+on:
+  push:
+    branches: [main]
+    paths: ['showcase/**', 'src/**', 'tests/**', 'examples/**', 'Makefile', '.github/workflows/showcase.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  geometry:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build Rust compatibility CLI and test geometry
+        run: |
+          rustup toolchain install 1.88.0 --profile minimal
+          RUSTUP_TOOLCHAIN=1.88.0 make test
+      - name: Verify meshes, motion and movie
+        run: |
+          python3 -m venv build/env
+          source build/env/bin/activate
+          python -m pip install numpy pillow
+          make showcase-test build/depth.so
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+          ffmpeg -v error -xerror -i showcase/Sculta-Rattle.mp4 -f null -
