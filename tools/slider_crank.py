@@ -26,14 +26,22 @@ class Sample(NamedTuple):
 
 def sample(radius, rod, rpm, start_deg, t):
     angle = start_deg + 6*rpm*t
-    theta = math.radians(angle)
+    theta = math.radians(angle % 360)
     omega = math.tau*rpm/60
     x, y = radius*math.cos(theta), radius*math.sin(theta)
+    if angle % 180 == 0:
+        # Keep both dead centers exact despite sin(pi) roundoff.
+        y = 0.0
     # Horizontal projection of the rod. Factor to retain precision near vertical.
     q = math.sqrt((rod-abs(y))*(rod+abs(y)))
     dq = -x*y/q
     ddq = (y*y-x*x-dq*dq)/q
-    return Sample(t, angle, x, y, x+q, radius+x-y*y/(rod+q),
+    # Rationalize the travel near the left limit to avoid cancellation.
+    if x < 0:
+        travel = y*y * 2*(rod-radius)/((radius-x)*(q+rod-radius-x))
+    else:
+        travel = radius+x-y*y/(rod+q)
+    return Sample(t, angle, x, y, x+q, travel,
                   omega*(dq-y), omega**2*(ddq-x))
 
 
