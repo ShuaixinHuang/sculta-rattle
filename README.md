@@ -71,6 +71,37 @@ Call `sculta_compose` with these arguments. Sculta generates the primitives and 
 
 Use a dedicated output directory containing only models the client may read. Replace flange.stl with the actual basename. Inputs must be closed, consistently outward, non-self-intersecting solids (OBJ triangles/convex quads or binary STL, ≤16 MiB). No repair or self-intersection check. Each operand is scaled, rotated in degrees around XYZ, translated, then optionally repeated around world Z. Copies form a union before the step. Up to 64 steps, 128 instances and 500,000 triangles per operand/result. Output is a new mesh without materials or feature history. Volume is in cubic model units before STL float32 conversion.
 
+#### 雕刻与机械加工 · Engraving and machining
+
+更新依赖并重启 MCP。让 AI 调用 `sculta_compose`，在 80 × 40 × 6 的铭牌上刻字、刻折线并加工四个沉孔。以下尺寸使用同一单位。
+
+```json
+{
+  "format":"stl",
+  "steps":[
+    {"op":"base","shape":"box","dimensions":[80,40,6]},
+    {"op":"difference","shape":"text","text":"SCULTA 08","dimensions":[7,0.8],"translate":[0,6,3]},
+    {"op":"difference","shape":"stroke","dimensions":[0.8],"path":[[-24,0,3],[0,-3,3],[24,0,3]],"segments":32},
+    {"op":"difference","shape":"counterbore","dimensions":[2,8,4,2],"translate":[-30,-11,3],"copies":4,"pitch":[20,0,0]}
+  ]
+}
+```
+
+For imported models use a model base and place the tool on the actual surface. Local −Z cuts inward with `difference`. Use `union` on text or outlines for +Z relief. Rotate the tool to work on a side face. Text and outlines are planar projections, without automatic wrapping. Paths specify ball centers, so a center on the surface cuts one radius deep. Use multiples of four for slot and stroke segments.
+
+| shape | dimensions | 说明 · Placement |
+|---|---|---|
+| text | height, depth | `text` 居中单行，最多 64 字符 · centered by ink bounds |
+| outline | depth | `contours` 多个 XY 点环，奇偶填充 · closed XY rings with holes |
+| stroke | radius | `path` 球心 XYZ 折线，最多 128 点 · subtract grooves or add beads |
+| hole | radius, depth | 直孔 · blind or through |
+| counterbore | radius, total depth, outer radius, recess depth | 圆柱沉孔 · flat recess |
+| countersink | radius, total depth, outer radius, recess depth | 锥形沉头孔 · tapered recess |
+| slot | overall length, width, depth | X 向圆端槽 · centered along X |
+
+`pitch` 指定每次复制的世界坐标增量，省略时使用环形阵列。中文字体推荐 Noto Sans CJK。缺字会报错。文字外形取决于本机字体。设置 `pitch` 时至少使用两个副本。
+Use an installed font covering the whole line. Linear copies advance in world XYZ by `pitch`. The server checks the combined feature for a volume change and rejects fully detached relief. Check individual copies and letter placement before fabrication.
+
 ### 大模型导入 · Large mesh viewer
 
 下载下方 Studio 压缩包，解压并打开 `index.html`，点击「导入大模型」。拖入 OBJ 或二进制 STL，用双指缩放和平移，或按住 Shift 拖动平移。可切换正视、俯视、右视和轴测视角，保存透明背景 PNG，或按原坐标导出二进制 STL。所有处理均在本机完成。
