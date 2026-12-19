@@ -447,6 +447,26 @@ async def exercise(folder):
             assert (await client.call_tool("sculta_slider_crank",
                           dict(crank_radius=10, rod_length=length))).isError
         assert set(folder.iterdir()) == before
+        stages = [dict(driver=20, driven=40), dict(driver=24, driven=48)]
+        geared = (await invoke("slider_crank", crank_radius=10, rod_length=40,
+                               rpm=120, fps=12, seconds=1, gear_stages=stages)).structuredContent
+        assert geared["shaft_rpm"] == [120, -60, 30]
+        assert geared["period_seconds"] == 2 and geared["reduction_ratio"] == 4
+        with Path(geared["csv_path"]).open(newline="") as source:
+            mid = list(csv.DictReader(source))[6]
+        assert [float(mid[f"shaft_{i}_delta_deg"]) for i in range(3)] == [360, -180, 90]
+        assert float(mid["crank_deg"]) == 90
+        assert math.isclose(float(mid["velocity"]), -10*math.pi)
+        assert piston["shaft_rpm"] == [60] and "shaft_0_delta_deg" not in samples[0]
+        single = (await invoke("slider_crank", crank_radius=10, rod_length=40,
+                               rpm=60, gear_stages=stages[:1], video=False,
+                               export_csv=False)).structuredContent
+        assert single["crank_rpm"] == -30
+        before = set(folder.iterdir())
+        for invalid in (stages*3, [dict(driver=40, driven=20)], [dict(driver=0, driven=20)]):
+            assert (await client.call_tool("sculta_slider_crank", dict(
+                crank_radius=10, rod_length=40, rpm=120, gear_stages=invalid))).isError
+        assert set(folder.iterdir()) == before
         print("Mechanical parts, flange contours and planetary assembly passed")
 
 
