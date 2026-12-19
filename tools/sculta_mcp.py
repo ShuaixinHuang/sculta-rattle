@@ -7,6 +7,7 @@ import json
 from mcp.types import CallToolResult, TextContent, ImageContent
 from mesh_ops import arrays, render_views, repair_mesh, simplify_mesh
 from section_export import section_bytes
+from assembly import Axis, Instance, place, check_pairs, layout, export_geometry, bill
 import argparse
 from itertools import product
 from functools import lru_cache
@@ -847,6 +848,49 @@ def sculta_render(filename: str, view_size: Annotated[int, Field(ge=128, le=768)
         TextContent(type="text", text=image_path),
         ImageContent(type="image", mimeType="image/png", data=base64.b64encode(data).decode("ascii")),
     ] + ([TextContent(type="text", text=json.dumps(report))] if report else []))
+
+
+@server.tool()
+def sculta_assemble(parts: Annotated[list[Instance], Field(min_length=2, max_length=16)],
+                    explode_axis: Axis = "z",
+                    explode_gap: Annotated[float, Field(gt=0, le=1e12, allow_inf_nan=False)] = 5,
+                    contact_tolerance: Annotated[float, Field(ge=0, le=1e6, allow_inf_nan=False)] = 1e-6
+                    ) -> CallToolResult:
+    """Place named OBJ or binary STL solids from the output folder and check each pair.
+    Rotate in degrees, center on an earlier mate_to or align outside its bounding face
+    (+x, -x, +y, -y, +z, -z), then offset in world units. Without mate_to keep
+    the rotated origin. Return a grouped OBJ, CSV bill of materials and exploded PNG.
+    Contact includes gaps within tolerance. Positive intersection volume takes priority.
+    Limit 100000 triangles including repeats. No moving joints or Boolean union.
+    """
+    placed = place(parts, lambda name: validate_mesh(*analysis_mesh(name)))
+    pairs = check_pairs(placed, contact_tolerance)
+    shifts = layout(placed, explode_axis, explode_gap)
+    obj, points, triangles = export_geometry(placed, shifts)
+    png = render_views(points, triangles, 320)
+    payload = {
+        "instances": [dict(name=name, filename=value["item"].filename,
+                           rotate_deg=value["item"].rotate_deg, translation=value["translation"],
+                           bounds=value["bounds"].tolist(), exploded_shift=shifts[name].tolist())
+                      for name, value in placed.items()],
+        "pairs": pairs,
+        "contact_tolerance": contact_tolerance,
+        "interferences": sum(pair["status"] == "interference" for pair in pairs),
+    }
+    paths = {}
+    try:
+        for key, ext, data in [("assembly", "obj", obj), ("bom", "csv", bill(parts)),
+                               ("exploded", "png", png)]:
+            paths[key] = write_output(key, ext, data)
+    except Exception:
+        for path in paths.values():
+            Path(path).unlink(missing_ok=True)
+        raise
+    payload.update(paths)
+    return CallToolResult(structuredContent=payload, content=[
+        TextContent(type="text", text=json.dumps(payload)),
+        ImageContent(type="image", mimeType="image/png", data=base64.b64encode(png).decode("ascii")),
+    ])
 
 
 if __name__ == "__main__":
