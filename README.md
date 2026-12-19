@@ -138,6 +138,8 @@ The box has surface area **3456** square units and volume **11520** cubic units.
 
 The inspector reports open edges, edges shared by more than two triangles, inconsistent winding and zero-area triangles. A failed solid check returns null volume. OBJ connectivity uses vertex indices and binary STL uses exact coordinate matches. These checks do not certify printability or rule out self-intersections. Read-only, up to 500,000 triangles. OBJ up to 16 MiB or binary STL up to 25,000,084 bytes.
 
+大模型检查压测（Linux） · After building the CLI and installing MCP dependencies, run `python3 tests/bench_inspect.py --parallel`. Each worker checks a 262,144-triangle torus. The script reports three fresh-process runs per format (inspection milliseconds excluding imports, peak process RSS in MiB, volume), then checks four concurrent processes. Omit `--parallel` on memory-limited hosts. Existing per-file limits still apply.
+
 #### 组合建模与编辑 · AI solid editing
 
 更新依赖后重启 MCP 服务。示例提示词「制作外径 80、厚 8 的法兰，凸台直径 36、高出 11，中心通孔直径 16，在直径 60 的分度圆上均布六个直径 6 的通孔，保存 STL。」
@@ -528,4 +530,3 @@ The suite compares OBJ examples, checks every directed edge against its reverse,
 ---
 
 [GPL-3.0-or-later](LICENSE)　·　[来源说明 · Attribution](NOTICE.md)　·　[几何源码 · Source](src/main.rt)　·　[全部视频 · Clips](showcase/films)
-
