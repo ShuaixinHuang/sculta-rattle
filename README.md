@@ -1,4 +1,4 @@
-# Sculta Rattle
+# Sculta
 
 **One geometry source. Two compiler paths.**
 
@@ -14,7 +14,7 @@ Rattle’s Rust dialect lets you migrate a geometry kernel one function at a tim
 
 **Sculta vs. Forma** · [28.1× geometry throughput · 14.9% less time for batch OBJ export](#box-benchmarks) · rustc builds
 
-![Sculta Rattle in action — six articulated designs. Full 24-second silent loop.](showcase/demo.webp)
+![Sculta in action — six articulated designs. Full 24-second silent loop.](showcase/demo.webp)
 
 <details>
 <summary>中文演示 · 24 秒</summary>
