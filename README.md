@@ -122,7 +122,14 @@ Watch all 12 loops here. Select a model to open its 2160 × 2160 MP4.
 
 The [assembly scripts](showcase/models.py) combine boxes and frusta into six machines. Grip appears twice as Fist and Snap. The two suits, Tempest, Meridian and Rime are additional design studies.
 
+<details>
+<summary>Pulse Squad · 24 秒双语演示 / Original 24-second demos</summary>
 
+![Pulse Squad · English](showcase/demo.webp)
+
+![六款机械装备中文演示](showcase/demo-zh.webp)
+
+</details>
 
 <details>
 <summary>六款模型的零件数与复现步骤 · Parts and reproduction</summary>
