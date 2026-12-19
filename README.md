@@ -2,6 +2,10 @@
 
 Generate closed, Z-up meshes from dimensions on the command line. Version 0.1.0 includes a box and a rectangular frustum. Both export Wavefront OBJ with eight vertices, six outward-facing quads and named face groups.
 
+**30,000 boxes in 78.20 ms** · The Sculta box kernel took **14.9% less time** than Forma’s Rust implementation to generate, format and write byte-identical OBJ output in a buffered batch test. Both used rustc. [Benchmark details](#box-benchmarks)
+
+**中文** · 批量生成并写出 3 万个盒体，耗时从 91.92 ms 降至 78.20 ms，输出逐字节一致。[查看测试范围](#box-benchmarks)
+
 ![Sculta Rattle in action — six articulated designs. Full 24-second silent loop.](showcase/demo.webp)
 
 <details>
@@ -89,10 +93,32 @@ Tests verify indices, reverse edge pairs and outward winding per convex part.
 Parts may intersect. This is not a watertight union or a printability test.
 The renderer uses a software depth buffer and screen-space shading.
 
-### Measuring the migration
+## Box benchmarks
+
+Sculta writes eight corners and six faces directly into fixed-size arrays in the benchmark. Forma builds a general-purpose `PolyMesh` with labels and lineage before conversion to those arrays. For simple boxes, Sculta skips work that matters when editing richer meshes.
+
+| Work per round | Forma | Sculta port | Median time saved |
+| --- | ---: | ---: | ---: |
+| Generate and write 30,000 OBJ records | 91.92 ms | 78.20 ms | **14.9%** |
+| Generate and format 30,000 records in memory | 91.38 ms | 77.25 ms | **15.5%** |
+| Generate 500,000 boxes into arrays | 200.33 ms | 7.13 ms | **96.4%** |
+
+The geometry-only test includes Forma’s mesh allocation, conversion and cleanup. Its **28.1×** ratio narrows to **1.18×** once both paths format and write OBJ. Use the first row to estimate batch export costs. Individual CLI invocations also pay process startup costs.
+
+<details>
+<summary>Method, source revisions and limitations · 测试方法与适用范围</summary>
+
+- Linux x86-64, AMD EPYC 9V74, rustc 1.85.1, edition 2021, `-O`. Shared host with variable CPU frequency. One warm-up and ten timed rounds per variant, rotating order. Savings use unrounded medians.
+- The harness extracts [Forma’s make_box](https://github.com/ShuaixinHuang/forma/blob/bbd102391bb58932fdbcc3a5865486ccb5245487/crates/forma-core/src/primitives.rs) and adapts [Sculta’s solid and corners](https://github.com/ShuaixinHuang/sculta-rattle/blob/e9a4624c4bd988ca0eb7787ae6db9f2facbd8b25/src/main.rt) to the same array layout. Both run single-threaded.
+- Each file round concatenates independent OBJ records into one file per variant using a 64 KiB buffer with flush, without fsync. All ten pairs matched byte for byte (7,986,056 bytes per file). File times ranged from 85.92–114.50 ms for Forma and 72.82–84.11 ms for Sculta.
+- 两侧均使用 rustc 编译。Sculta 直接填充定长数组，省去了 Forma 通用网格的分配、标签、谱系维护和转换。28.1 倍仅适用于几何构建环节。写出 OBJ 时，耗时减少 14.9%。这些数据无法推断原生 Rattle 编译器、Blender 渲染或 GPU 性能。
+
+</details>
+
+### Comparing compiler builds
 
 [Rattle's 10x debug build and sub-100 ms incremental targets](https://github.com/anthropics/rattle)
-are language goals. No speedup is claimed here. Contracts and proofs remain future work.
+are language goals. The box tests above use rustc on both sides. Native Rattle performance remains unmeasured. Contracts and proofs remain future work.
 Once both builds pass their suites, compare identical CLI workloads:
 
 ```sh
