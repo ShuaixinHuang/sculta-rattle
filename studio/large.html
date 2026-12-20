@@ -10,36 +10,37 @@ label{background:#65e4c6;color:#082a30;font-weight:bold}
 canvas{width:100%;flex:1;min-height:0;touch-action:none;background:radial-gradient(ellipse,#193746,transparent);cursor:grab}
 #info{overflow-wrap:anywhere;flex:auto}small{color:#9eb8c6}progress{width:100%;accent-color:#65e4c6}
 </style>
-<header><b>◇ SCULTA</b><label>导入模型<input id="pick" type="file" accept=".obj,.stl,.ply,.off" hidden></label>
+<header><b>◇ SCULTA</b><label>导入模型<input id="pick" type="file" accept=".obj,.stl,.ply,.off,.glb,.gltf" hidden></label>
 <button id="cancel" hidden>取消</button><button id="fit">复位</button><button id="minus">−</button><button id="plus">＋</button><select id="preset" aria-label="标准视角" style="font:inherit;color:inherit;background:#203b49;padding:8px;border-radius:8px">
 <option value="iso">轴测</option><option value="front">正视</option><option value="top">俯视</option><option value="right">右视</option></select>
-<button id="png" disabled>截图 PNG</button><select id="format" aria-label="导出格式" style="font:inherit;color:inherit;background:#203b49;padding:8px;border-radius:8px"><option value="stl">STL</option><option value="obj">OBJ</option><option value="ply">PLY</option><option value="off">OFF</option></select><button id="export" disabled>导出 STL</button></header>
+<button id="png" disabled>截图 PNG</button><select id="format" aria-label="导出格式" style="font:inherit;color:inherit;background:#203b49;padding:8px;border-radius:8px"><option value="stl">STL</option><option value="obj">OBJ</option><option value="ply">PLY</option><option value="off">OFF</option><option value="glb">GLB</option><option value="gltf">glTF</option></select><button id="export" disabled>导出 STL</button></header>
 <canvas id="view"></canvas>
-<footer><progress id="progress" hidden></progress><span id="info" role="status">拖入 OBJ / 二进制 STL / ASCII PLY / OFF · 文件仅在本机处理</span><small>拖动旋转 · Shift 拖动平移 · 双指平移缩放</small></footer>
+<footer><progress id="progress" hidden></progress><span id="info" role="status">拖入 OBJ / 二进制 STL / ASCII PLY / OFF / GLB / glTF · 文件仅在本机处理</span><small>拖动旋转 · Shift 拖动平移 · 双指平移缩放</small></footer>
 <script>
 'use strict';
 function readMesh(){
   const fail=message=>{throw Error(message)};
   onmessage=async ({data:file})=>{
     try {
+      const gltf=/\.(glb|gltf)$/i.test(file.name);
       const stl=/\.stl$/i.test(file.name);
       const ply=/\.ply$/i.test(file.name), off=/\.off$/i.test(file.name);
-      if(!stl&&!ply&&!off&&!/\.obj$/i.test(file.name)) fail('请选择 OBJ、STL、PLY 或 OFF');
+      if(!gltf&&!stl&&!ply&&!off&&!/\.obj$/i.test(file.name)) fail('请选择 OBJ、STL、PLY、OFF、GLB 或 glTF');
       const pages=[], lo=[Infinity,Infinity,Infinity], hi=lo.map(x=>-x);
       let vertices=0, triangles=0, used=0, offset=0;
       let out=new Float32Array(9*32768);
       function vertex(x,y,z){
         if(!Number.isFinite(Math.fround(x))||!Number.isFinite(Math.fround(y))||!Number.isFinite(Math.fround(z)))
           fail('顶点坐标无效');
-        if(!stl && vertices%65536===0) pages.push(new Float32Array(65536*3));
-        const p=stl?out:pages[pages.length-1];
-        let i=stl?used:3*(vertices%65536);
+        if(!gltf&&!stl && vertices%65536===0) pages.push(new Float32Array(65536*3));
+        const p=gltf||stl?out:pages[pages.length-1];
+        let i=gltf||stl?used:3*(vertices%65536);
         p[i]=x;p[i+1]=y;p[i+2]=z;
         for(let k=0;k<3;k++){
           lo[k]=Math.min(lo[k],p[i+k]);hi[k]=Math.max(hi[k],p[i+k]);
         }
         vertices++;
-        if(stl) used+=3;
+        if(gltf||stl) used+=3;
       }
       // Wait until the GPU upload has been submitted before sending more.
       async function flush(){
@@ -49,7 +50,105 @@ function readMesh(){
         await ack;
         used=0;out=new Float32Array(9*32768);
       }
-      if(stl){
+      if(gltf){
+        // Self-contained glTF 2.0. Never fetch external resources.
+        const bytes=await file.arrayBuffer(), view=new DataView(bytes);
+        const u32=i=>view.getUint32(i,true);
+        const decode=data=>JSON.parse(new TextDecoder().decode(data));
+        let doc, bin;
+        if(/\.glb$/i.test(file.name)){
+          if(bytes.byteLength<28||u32(0)!==0x46546c67||u32(4)!==2||u32(8)!==file.size||
+             u32(16)!==0x4e4f534a)fail('GLB 文件头无效');
+          const end=20+u32(12);
+          if(end%4||end+8>file.size||u32(end+4)!==0x004e4942||
+             end+8+u32(end)!==file.size)fail('GLB 数据块无效');
+          doc=decode(new Uint8Array(bytes,20,end-20));
+          bin=new Uint8Array(bytes,end+8);
+        }else doc=decode(bytes);
+        if(doc.asset?.version!=='2.0'||doc.extensionsRequired?.length||
+           doc.animations?.length||doc.skins?.length)fail('仅支持未压缩的静态 glTF 2.0');
+        const natural=n=>Number.isSafeInteger(n)&&n>=0;
+        const buffers=doc.buffers.map(({uri,byteLength},i)=>{
+          let data;
+          if(!uri&&i===0&&bin)data=bin;
+          else{
+            if(!/^data:application\/(octet-stream|gltf-buffer);base64,/i.test(uri))
+              fail('请使用内嵌数据的 glTF 或 GLB');
+            data=Uint8Array.from(atob(uri.slice(uri.indexOf(',')+1)),ch=>ch.charCodeAt(0));
+          }
+          if(!natural(byteLength)||byteLength>data.length)fail('glTF 缓冲区不完整');
+          return new DataView(data.buffer,data.byteOffset,byteLength);
+        });
+        function accessor(id,position){
+          const a=doc.accessors[id], b=doc.bufferViews[a.bufferView], data=buffers[b.buffer];
+          const size=position?12:({5121:1,5123:2,5125:4})[a.componentType];
+          const start=b.byteOffset??0, skip=a.byteOffset??0, stride=b.byteStride??size;
+          if(a.sparse||a.normalized||!size||!natural(a.count)||!a.count||
+             (position?(a.type!=='VEC3'||a.componentType!==5126):a.type!=='SCALAR')||
+             ![start,skip,stride,b.byteLength].every(natural)||stride<size||
+             start+b.byteLength>data.byteLength||skip+(a.count-1)*stride+size>b.byteLength)
+            fail('glTF 顶点或索引布局无效');
+          return {count:a.count,read(i,k=0){
+            if(!natural(i)||i>=a.count)fail('glTF 面索引超出范围');
+            const at=start+skip+i*stride+k*4;
+            if(position)return data.getFloat32(at,true);
+            return size===1?data.getUint8(at):size===2?data.getUint16(at,true):data.getUint32(at,true);
+          }};
+        }
+        function vector(v,n){
+          if(!Array.isArray(v)||v.length!==n||!v.every(Number.isFinite))fail('glTF 变换无效');
+          return v;
+        }
+        function local(node){
+          if(node.matrix)return vector(node.matrix,16);
+          const [a,b,c]=vector(node.scale??[1,1,1],3);
+          const [x,y,z,w]=vector(node.rotation??[0,0,0,1],4);
+          return [(1-2*y*y-2*z*z)*a,2*(x*y+w*z)*a,2*(x*z-w*y)*a,0,
+                  2*(x*y-w*z)*b,(1-2*x*x-2*z*z)*b,2*(y*z+w*x)*b,0,
+                  2*(x*z+w*y)*c,2*(y*z-w*x)*c,(1-2*x*x-2*y*y)*c,0,
+                  ...vector(node.translation??[0,0,0],3),1];
+        }
+        function multiply(a,b){
+          return b.map((_,i)=>{
+            let value=0;
+            for(let k=0;k<4;k++)value+=a[i%4+4*k]*b[i-i%4+k];
+            return value;
+          });
+        }
+        const nodes=doc.nodes, children=new Set(nodes.flatMap(n=>n.children??[]));
+        const roots=doc.scenes?doc.scenes[doc.scene??0].nodes:
+          nodes.map((_,i)=>i).filter(i=>!children.has(i));
+        const stack=roots.map(id=>[id,local({})]), seen=new Set();
+        while(stack.length){
+          const [id,parent]=stack.pop();
+          if(!natural(id)||seen.has(id))fail('glTF 节点层级无效');
+          seen.add(id);
+          const node=nodes[id], m=multiply(parent,local(node));
+          for(const child of node.children??[])stack.push([child,m]);
+          if(node.mesh===undefined)continue;
+          const flip=m[0]*(m[5]*m[10]-m[6]*m[9])-m[4]*(m[1]*m[10]-m[2]*m[9])+
+                     m[8]*(m[1]*m[6]-m[2]*m[5])<0;
+          for(const p of doc.meshes[node.mesh].primitives){
+            if((p.mode??4)!==4||p.targets)fail('仅支持静态 glTF 三角面');
+            const pos=accessor(p.attributes.POSITION,true);
+            const idx=p.indices===undefined?null:accessor(p.indices,false);
+            const count=(idx??pos).count;
+            if(count%3)fail('glTF 三角面不完整');
+            for(let i=0;i<count;i+=3){
+              for(let k=0;k<3;k++){
+                const j=i+(flip&&k?3-k:k), v=idx?idx.read(j):j;
+                const x=pos.read(v),y=pos.read(v,1),z=pos.read(v,2);
+                vertex(m[0]*x+m[4]*y+m[8]*z+m[12],m[1]*x+m[5]*y+m[9]*z+m[13],
+                       m[2]*x+m[6]*y+m[10]*z+m[14]);
+              }
+              triangles++;
+              if(used===out.length)await flush();
+            }
+          }
+        }
+        offset=file.size;
+        await flush();
+      }else if(stl){
         if(file.size<84)fail('STL 文件不完整');
         const count=new DataView(await file.slice(0,84).arrayBuffer()).getUint32(80,true);
         if(84+count*50!==file.size)fail('仅支持完整的二进制 STL');
@@ -319,11 +418,47 @@ $('png').onclick=()=>{
 };
 // Read the untransformed triangles one buffer at a time. View changes never
 // enter the coordinates, and the file retains the source units.
-function encodeBlock(buf,count,fmt){
+async function packageGLTF(chunks,total,bounds,fmt){
+  const binary=new Blob(chunks,{type:'application/octet-stream'});
+  const buffer={byteLength:binary.size};
+  const doc={asset:{version:'2.0',generator:'Sculta Studio'},scene:0,scenes:[{nodes:[0]}],
+    nodes:[{mesh:0}],meshes:[{primitives:[{attributes:{POSITION:0}}]}],
+    buffers:[buffer],bufferViews:[{buffer:0,byteLength:binary.size,target:34962}],
+    accessors:[{bufferView:0,componentType:5126,count:total*3,type:'VEC3',...bounds}]};
+  if(fmt==='gltf'){
+    buffer.uri=await new Promise((resolve,reject)=>{
+      const reader=new FileReader();
+      reader.onload=()=>resolve(reader.result);
+      reader.onerror=()=>reject(reader.error);
+      reader.readAsDataURL(binary);
+    });
+    return new Blob([JSON.stringify(doc)],{type:'model/gltf+json'});
+  }
+  const json=JSON.stringify(doc);
+  const padded=json.padEnd(Math.ceil(json.length/4)*4,' ');
+  const words=values=>{
+    const v=new DataView(new ArrayBuffer(4*values.length));
+    values.forEach((n,i)=>v.setUint32(i*4,n,true));
+    return v;
+  };
+  return new Blob([words([0x46546c67,2,28+padded.length+binary.size,padded.length,0x4e4f534a]),
+    padded,words([binary.size,0x004e4942]),binary],{type:'model/gltf-binary'});
+}
+function encodeBlock(buf,count,fmt,bounds){
   const xyz=new Float32Array(count*3);
   gl.bindBuffer(gl.ARRAY_BUFFER,buf);
   gl.getBufferSubData(gl.ARRAY_BUFFER,0,xyz);
   if(gl.getError()!==gl.NO_ERROR)throw Error('读取几何数据失败');
+  if(bounds){
+    const bytes=new DataView(new ArrayBuffer(xyz.byteLength));
+    for(let i=0;i<xyz.length;i++){
+      const k=i%3;
+      bounds.min[k]=Math.min(bounds.min[k],xyz[i]);
+      bounds.max[k]=Math.max(bounds.max[k],xyz[i]);
+      bytes.setFloat32(i*4,xyz[i],true);
+    }
+    return new Blob([bytes]);
+  }
   if(fmt!=='stl'){
     const lines=[];
     for(let i=0;i<xyz.length;i+=3)
@@ -355,14 +490,20 @@ $('export').onclick=async()=>{
   if(fmt==='ply')prefix=['ply','format ascii 1.0','element vertex '+total*3,
     'property float x','property float y','property float z','element face '+total,
     'property list uchar int vertex_indices','end_header',''].join('\n');
+  const bounds=['glb','gltf'].includes(fmt)?{min:Array(3).fill(Infinity),max:Array(3).fill(-Infinity)}:null;
   const chunks=[fmt==='stl'?header:prefix],button=$('export');
   button.disabled=$('format').disabled=true;
   try{
     for(let i=0;i<parts.length;i++){
       if(current!==scene)return;
-      chunks.push(encodeBlock(...parts[i],fmt));
+      chunks.push(encodeBlock(...parts[i],fmt,bounds));
       button.textContent=Math.round((i+1)*100/parts.length)+'%';
       await new Promise(resolve=>setTimeout(resolve,0));
+    }
+    if(bounds){
+      const result=await packageGLTF(chunks,total,bounds,fmt);
+      if(current===scene)save(result,name);
+      return;
     }
     if(fmt!=='stl'){
       for(let start=0;start<total;start+=32768){

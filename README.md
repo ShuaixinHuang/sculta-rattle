@@ -1,8 +1,8 @@
 <h1 align="center"><img src="showcase/identity.svg" width="100%" alt="Sculta Rattle · Rust → Rattle · OBJ"></h1>
 
 <p align="center">
-  <strong>Sculta 是基于 Rattle 的开源三维建模工具。</strong> 通过 MCP 让 AI 生成参数化零件、定位齿轮干涉、分析齿轮驱动的凸轮、活塞和四连杆运动并导出 CSV 和 MP4。在离线 Studio 中查看和转换 OBJ、STL、PLY、OFF 大模型。<br>
-  <strong>Sculta is an open-source 3D modeling toolkit built with Rattle.</strong> Use MCP to design parametric parts with AI, trace gear interference, analyze cams, pistons and four-bar linkages, and export CSV reports and MP4 animations. View and convert OBJ, STL, PLY and OFF meshes offline in Studio.
+  <strong>Sculta 是基于 Rattle 的开源三维建模工具。</strong> 通过 MCP 让 AI 生成参数化零件、定位齿轮干涉、分析齿轮驱动的凸轮、活塞和四连杆运动并导出 CSV 和 MP4。在离线 Studio 中查看和转换 GLB、glTF、OBJ、STL、PLY、OFF 大模型。<br>
+  <strong>Sculta is an open-source 3D modeling toolkit built with Rattle.</strong> Use MCP to design parametric parts with AI, trace gear interference, analyze cams, pistons and four-bar linkages, and export CSV reports and MP4 animations. View and convert GLB, glTF, OBJ, STL, PLY and OFF meshes offline in Studio.
 </p>
 
 <p align="center">
@@ -453,15 +453,17 @@ Example cylinder engraving with `sculta_compose`:
 
 ### 大模型导入 · Large mesh viewer
 
-下载下方 Studio 压缩包，解压并打开 `index.html`，点击「导入大模型」。拖入 OBJ、二进制 STL、ASCII PLY 或 OFF，用双指缩放和平移，或按住 Shift 拖动平移。可切换正视、俯视、右视和轴测视角，保存透明背景 PNG，或从格式菜单选择上述四种格式之一，按原坐标导出。所有处理均在本机完成。
+下载下方 Studio 压缩包，解压并打开 `index.html`，点击「导入大模型」。拖入 OBJ、二进制 STL、ASCII PLY、OFF、GLB 或内嵌式 glTF，用双指缩放和平移，或按住 Shift 拖动平移。可切换正视、俯视、右视和轴测视角，保存透明背景 PNG，或从格式菜单选择上述六种格式之一，按原坐标导出。所有处理均在本机完成。
 
-Open `index.html` from the extracted ZIP and choose **Open OBJ / STL / PLY / OFF**. Drag to orbit, pinch to zoom, and use two fingers or Shift-drag to pan. Choose a standard view, save a transparent PNG or choose OBJ, binary STL, ASCII PLY or OFF from the export menu. All four formats support import and export in this viewer.
+Open `index.html` from the extracted ZIP and choose **Open OBJ / STL / PLY / OFF / GLB / glTF**. Drag to orbit, pinch to zoom, and use two fingers or Shift-drag to pan. Choose a standard view, save a transparent PNG or choose OBJ, binary STL, ASCII PLY, OFF, GLB or glTF from the export menu. All six formats support import and export in this viewer.
 
+- **GLB / glTF 2.0** 仅导入静态三角网格，支持节点变换和镜像。外部 BIN 请先打包为 GLB。大文件建议使用 GLB。导出仅保留几何，坐标数值不变，glTF 查看器按米解释。
+- Use self-contained GLB or glTF with base64 buffers, float32 POSITION and optional unsigned indices. The default scene is flattened in world coordinates. No external loading, compression, sparse accessors, skins, morphs or animation. Materials and textures are discarded. These imports read the whole file in memory. GLB avoids base64 overhead. Exports preserve numeric coordinates without converting units or axes (glTF uses meters and Y up).
 - PLY accepts ASCII 1.0 with vertex records followed by faces. Scalar vertex fields may appear in any order. Faces need a single vertex index list. OFF accepts plain text XYZ vertices and count-prefixed faces. Use one record per line and convex faces. Binary PLY and point clouds are unsupported.
 - Text exports write three vertices per triangle in source coordinates. Shared indices, colors, materials and original polygon boundaries are discarded. 文本格式导出保留三角形坐标，每个三角形独立写入三个顶点。需要共享顶点时请先焊接。
 
 - STL export preserves triangle positions in float32 with recomputed normals. It does not repair topology or convert units. OBJ faces must reference existing vertices. Use triangles or convex polygons (fan triangulation). Materials, textures, vertex normals and ASCII STL are not loaded.
-- A worker reads blocks, retains OBJ, PLY and OFF positions in typed pages and transfers batches of up to 32,768 triangles. The viewer keeps all triangles at full resolution. Allow roughly 36 MB of GPU position buffers per million triangles plus driver overhead, and 12 MB of temporary CPU positions per million OBJ vertices.
+- For OBJ, STL, PLY and OFF a worker reads blocks, retains OBJ, PLY and OFF positions in typed pages and transfers batches of up to 32,768 triangles. The viewer keeps all triangles at full resolution. Allow roughly 36 MB of GPU position buffers per million triangles plus driver overhead, and 12 MB of temporary CPU positions per million OBJ vertices.
 - Actual capacity depends on browser memory and GPU limits. Use the cancel button to release an unfinished import. Opening another file replaces the viewer's current mesh.
 
 ### [下载离线建模工具 · Download Sculta Studio ↓](https://github.com/ShuaixinHuang/sculta-rattle/raw/refs/heads/main/downloads/Sculta-Studio.zip)
