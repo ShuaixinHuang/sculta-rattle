@@ -9,6 +9,9 @@ from tempfile import TemporaryDirectory
 from zipfile import ZipFile
 from playwright.sync_api import sync_playwright
 
+# Chinese viewer status text must also be printable on Windows CI.
+sys.stdout.reconfigure(errors="backslashreplace")
+
 with TemporaryDirectory() as tmp, sync_playwright() as pw:
     source = Path(sys.argv[1] if len(sys.argv)>1 else 'build/Sculta-Studio.zip')
     if source.is_dir():
