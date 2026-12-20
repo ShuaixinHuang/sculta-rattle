@@ -13,9 +13,9 @@ canvas{width:100%;flex:1;min-height:0;touch-action:none;background:radial-gradie
 <header><b>◇ SCULTA</b><label>导入模型<input id="pick" type="file" accept=".obj,.stl,.ply,.off,.glb,.gltf" hidden></label>
 <button id="cancel" hidden>取消</button><button id="fit">复位</button><button id="minus">−</button><button id="plus">＋</button><select id="preset" aria-label="标准视角" style="font:inherit;color:inherit;background:#203b49;padding:8px;border-radius:8px">
 <option value="iso">轴测</option><option value="front">正视</option><option value="top">俯视</option><option value="right">右视</option></select>
-<button id="png" disabled>截图 PNG</button><select id="format" aria-label="导出格式" style="font:inherit;color:inherit;background:#203b49;padding:8px;border-radius:8px"><option value="stl">STL</option><option value="obj">OBJ</option><option value="ply">PLY</option><option value="off">OFF</option><option value="glb">GLB</option><option value="gltf">glTF</option></select><button id="export" disabled>导出 STL</button></header>
+<button id="png" disabled>截图 PNG</button><select id="format" aria-label="导出格式" style="font:inherit;color:inherit;background:#203b49;padding:8px;border-radius:8px"><option value="stl">STL</option><option value="obj">OBJ</option><option value="ply">PLY ASCII</option><option value="bply">PLY 二进制</option><option value="off">OFF</option><option value="glb">GLB</option><option value="gltf">glTF</option></select><button id="export" disabled>导出 STL</button></header>
 <canvas id="view"></canvas>
-<footer><progress id="progress" hidden></progress><span id="info" role="status">拖入 OBJ / 二进制 STL / ASCII PLY / OFF / GLB / glTF · 文件仅在本机处理</span><small>拖动旋转 · Shift 拖动平移 · 双指平移缩放</small></footer>
+<footer><progress id="progress" hidden></progress><span id="info" role="status">拖入 OBJ / 二进制 STL / PLY / OFF / GLB / glTF · 文件仅在本机处理</span><small>拖动旋转 · Shift 拖动平移 · 双指平移缩放</small></footer>
 <script>
 'use strict';
 function readMesh(){
@@ -178,8 +178,8 @@ function readMesh(){
           out[used++]=p[j];out[used++]=p[j+1];out[used++]=p[j+2];
         }
         // Parse indexed text meshes incrementally across decoder blocks.
-        let state='magic', nv, nf, faces=0, element='', ascii=false, faceList=false;
-        const props=[];
+        let state='magic', nv, nf, faces=0, element='', encoding, faceList;
+        const props=[], types=[];
         let xyz=[0,1,2];
         function integer(s){
           if(!/^\d+$/.test(s)||!Number.isSafeInteger(+s))fail('无效的计数或索引');
@@ -198,21 +198,24 @@ function readMesh(){
           if(state==='header'){
             if(['comment','obj_info'].includes(a[0]))return;
             if(a[0]==='format'){
-              if(a[1]!=='ascii'||a[2]!=='1.0')fail('仅支持 ASCII PLY 1.0');
-              ascii=true;
+              if(encoding||!['ascii','binary_little_endian','binary_big_endian'].includes(a[1])||
+                 a[2]!=='1.0')fail('不支持的 PLY 编码');
+              encoding=a[1];
             }else if(a[0]==='element'){
               if(a[1]==='vertex'&&!element)nv=integer(a[2]);
               else if(a[1]==='face'&&element==='vertex')nf=integer(a[2]);
               else fail('PLY 需要 vertex 和 face 元素');
               element=a[1];
             }else if(a[0]==='property'){
-              if(element==='vertex'&&a.length===3&&a[1]!=='list')props.push(a[2]);
+              if(element==='vertex'&&a.length===3&&a[1]!=='list'){
+                props.push(a[2]);types.push(a[1]);
+              }
               else if(element==='face'&&!faceList&&a[1]==='list'&&
-                      ['vertex_indices','vertex_index'].includes(a[4]))faceList=true;
+                      ['vertex_indices','vertex_index'].includes(a[4]))faceList=a.slice(2,4);
               else fail('不支持的 PLY 属性');
             }else if(a[0]==='end_header'){
               xyz=['x','y','z'].map(k=>props.indexOf(k));
-              if(!ascii||!faceList||xyz.includes(-1))fail('PLY 文件头不完整');
+              if(!encoding||!faceList||xyz.includes(-1))fail('PLY 文件头不完整');
               state='data';
             }else fail('不支持的 PLY 文件头');
             return;
@@ -228,7 +231,71 @@ function readMesh(){
         }
         let tail='';
         const decoder=new TextDecoder();
-        for(offset=0;offset<file.size;offset+=1048576){
+        if(ply){
+          // Locate the exact byte boundary, including CRLF and UTF-8 comments.
+          const header=new Uint8Array(await file.slice(0,1048576).arrayBuffer());
+          while(state!=='data'){
+            const end=header.indexOf(10,offset);
+            if(end<0)fail('PLY 文件头不完整或超过 1 MiB');
+            const line=decoder.decode(header.subarray(offset,end)).trim();
+            offset=end+1;
+            if(line)record(line.split(/\s+/));
+          }
+        }
+        if(ply&&encoding!=='ascii'){
+          const little=encoding==='binary_little_endian';
+          function scalar(type,index=false){
+            const names={char:'Int8',uchar:'Uint8',short:'Int16',ushort:'Uint16',
+              int:'Int32',uint:'Uint32',float:'Float32',double:'Float64'};
+            const name=Object.hasOwn(names,type)?names[type]:
+              ['Int8','Uint8','Int16','Uint16','Int32','Uint32','Float32','Float64']
+                .find(k=>k.toLowerCase()===type);
+            if(!name||(index&&name.startsWith('Float')))fail('不支持的 PLY 数据类型');
+            return {size:parseInt(name.match(/\d+/)[0],10)/8,read:(v,i)=>v['get'+name](i,little)};
+          }
+          let stride=0;
+          const fields=types.map(type=>{
+            const field=scalar(type);
+            field.at=stride;stride+=field.size;return field;
+          });
+          const [x,y,z]=xyz.map(i=>fields[i]);
+          const [count,id]=faceList.map(t=>scalar(t,true));
+          if(nv*stride+nf*(count.size+3*id.size)>file.size-offset)fail('PLY 数据不完整');
+          let view=new DataView(new ArrayBuffer(0)), cursor=0;
+          async function refill(need){
+            if(need>file.size-offset)fail('PLY 数据不完整');
+            view=new DataView(await file.slice(offset,offset+Math.max(1048576,need)).arrayBuffer());
+            cursor=0;postMessage({offset});
+          }
+          while(vertices<nv){
+            if(cursor+stride>view.byteLength)await refill(stride);
+            vertex(x.read(view,cursor+x.at),y.read(view,cursor+y.at),z.read(view,cursor+z.at));
+            cursor+=stride;offset+=stride;
+          }
+          function nextIndex(){
+            const v=id.read(view,cursor);
+            cursor+=id.size;offset+=id.size;
+            if(v<0||v>=nv)fail('PLY 面索引超出范围');
+            return v;
+          }
+          while(faces<nf){
+            if(cursor+count.size>view.byteLength)await refill(count.size);
+            const n=count.read(view,cursor);
+            cursor+=count.size;offset+=count.size;
+            if(n<3||n>1048576)fail('PLY 面顶点数无效');
+            if(cursor+n*id.size>view.byteLength)await refill(n*id.size);
+            const first=nextIndex();
+            let prev=nextIndex();
+            for(let k=2;k<n;k++){
+              const next=nextIndex();
+              copy(first);copy(prev);copy(next);prev=next;triangles++;
+              if(used===out.length)await flush();
+            }
+            faces++;
+          }
+          if(offset!==file.size)fail('PLY 数据长度不匹配');
+        }
+        for(;offset<file.size;offset+=1048576){
           const end=offset+1048576;
           const block=await file.slice(offset,end).arrayBuffer();
           const lines=(tail+decoder.decode(block,{stream:end<file.size})).split('\n');
@@ -449,12 +516,14 @@ function encodeBlock(buf,count,fmt,bounds){
   gl.bindBuffer(gl.ARRAY_BUFFER,buf);
   gl.getBufferSubData(gl.ARRAY_BUFFER,0,xyz);
   if(gl.getError()!==gl.NO_ERROR)throw Error('读取几何数据失败');
-  if(bounds){
+  if(bounds||fmt==='bply'){
     const bytes=new DataView(new ArrayBuffer(xyz.byteLength));
     for(let i=0;i<xyz.length;i++){
       const k=i%3;
-      bounds.min[k]=Math.min(bounds.min[k],xyz[i]);
-      bounds.max[k]=Math.max(bounds.max[k],xyz[i]);
+      if(bounds){
+        bounds.min[k]=Math.min(bounds.min[k],xyz[i]);
+        bounds.max[k]=Math.max(bounds.max[k],xyz[i]);
+      }
       bytes.setFloat32(i*4,xyz[i],true);
     }
     return new Blob([bytes]);
@@ -477,17 +546,18 @@ function encodeBlock(buf,count,fmt,bounds){
 }
 function resetExport(){
   $('format').disabled=false;
-  $('export').textContent='导出 '+$('format').value.toUpperCase();
+  $('export').textContent='导出 '+$('format').selectedOptions[0].textContent;
 }
 $('format').onchange=resetExport;
 $('export').onclick=async()=>{
-  const current=scene, fmt=$('format').value, name=baseName+'.'+fmt, header=new DataView(new ArrayBuffer(84));
+  const current=scene, fmt=$('format').value, name=baseName+'.'+(fmt==='bply'?'ply':fmt), header=new DataView(new ArrayBuffer(84));
   const total=parts.reduce((n,p)=>n+p[1]/3,0);
   if(total>0xffffffff){say('三角面数量超出 STL 上限');return}
   header.setUint32(80,total,true);
   let prefix='';
   if(fmt==='off')prefix='OFF\n'+total*3+' '+total+' 0\n';
-  if(fmt==='ply')prefix=['ply','format ascii 1.0','element vertex '+total*3,
+  if(fmt==='bply'&&total*3>2147483648){say('超出 PLY 索引上限');return}
+  if(fmt==='ply'||fmt==='bply')prefix=['ply',fmt==='ply'?'format ascii 1.0':'format binary_little_endian 1.0','element vertex '+total*3,
     'property float x','property float y','property float z','element face '+total,
     'property list uchar int vertex_indices','end_header',''].join('\n');
   const bounds=['glb','gltf'].includes(fmt)?{min:Array(3).fill(Infinity),max:Array(3).fill(-Infinity)}:null;
@@ -508,6 +578,17 @@ $('export').onclick=async()=>{
     if(fmt!=='stl'){
       for(let start=0;start<total;start+=32768){
         if(current!==scene)return;
+        if(fmt==='bply'){
+          const size=Math.min(total-start,32768);
+          const faces=new DataView(new ArrayBuffer(size*13));
+          for(let j=0;j<size;j++){
+            faces.setUint8(j*13,3);
+            for(let k=0;k<3;k++)faces.setInt32(j*13+1+k*4,3*(start+j)+k,true);
+          }
+          chunks.push(new Blob([faces]));
+          await new Promise(resolve=>setTimeout(resolve,0));
+          continue;
+        }
         const lines=[];
         for(let j=start;j<Math.min(total,start+32768);j++){
           const k=j*3+(fmt==='obj'?1:0);
@@ -517,7 +598,7 @@ $('export').onclick=async()=>{
         await new Promise(resolve=>setTimeout(resolve,0));
       }
     }
-    if(current===scene)save(new Blob(chunks,{type:fmt==='stl'?'model/stl':'text/plain'}),name);
+    if(current===scene)save(new Blob(chunks,{type:fmt==='stl'?'model/stl':fmt==='bply'?'application/octet-stream':'text/plain'}),name);
   }catch(e){say(e.message)}
   finally{if(current===scene){button.disabled=false;resetExport()}}
 };
