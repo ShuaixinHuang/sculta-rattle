@@ -103,7 +103,7 @@ with TemporaryDirectory() as tmp, sync_playwright() as pw:
                 page.click('#export')
                 page.wait_for_function("!document.querySelector('#export').disabled")
                 print("Export status", page.inner_text('#info'), flush=True)
-            assert result.value.suggested_filename.endswith('.'+fmt)
+            assert result.value.suggested_filename.endswith('.'+('ply' if fmt == 'bply' else fmt))
             return result.value.path().read_bytes()
 
         for fmt in ('ply','off','obj','glb','gltf'):
@@ -139,7 +139,16 @@ with TemporaryDirectory() as tmp, sync_playwright() as pw:
         assert convert('stl') == mesh
         upload('invalid.off', b'OFF\n3 1 0\n0 0 0\n1 0 0\n0 1 0\n3 0 1 3', '索引')
         upload('short.off', b'OFF 3 1 0\n0 0 0', '网格数据不完整')
-        upload('binary.ply', b'ply\nformat binary_little_endian 1.0\n', '仅支持 ASCII')
+        upload('binary.ply', b'ply\nformat binary_little_endian 1.0\n', 'PLY 文件头不完整')
+        header = (b'ply\r\nformat binary_big_endian 1.0\r\nelement vertex 4\n'
+                  b'property uchar red\nproperty double z\nproperty float32 x\nproperty float32 y\n'
+                  b'element face 1\nproperty list uchar ushort vertex_indices\nend_header\r\n')
+        vertices = b''.join(struct.pack('>Bdff',255,0,x,y) for x,y in [(0,0),(2,0),(2,2),(0,2)])
+        big = header+vertices+struct.pack('>B4H',4,0,1,2,3)
+        upload('big.ply', big, 'big.ply · 2 三角面')
+        assert convert('stl') == mesh
+        upload('truncated.ply', big[:-1], 'PLY 数据不完整')
+        upload('range.ply', big[:-1]+bytes([4]), 'PLY 面索引超出范围')
         upload('bad.obj', b'v 0 0 0\nf 1 2 3', '索引')
         upload('bad.stl', bytes(80), '不完整')
         tri = struct.pack('<12fH', 0,0,1, 0,0,0, 1,0,0, 0,1,0, 0)
@@ -148,6 +157,12 @@ with TemporaryDirectory() as tmp, sync_playwright() as pw:
         with page.expect_download() as blocks:
             page.click('#export')
         assert blocks.value.path().read_bytes()==bytes(80)+struct.pack('<I',33000)+tri*33000
+        binary = convert('bply')
+        head, data = binary.split(b'end_header\n',1)
+        assert b'format binary_little_endian 1.0' in head and len(data)==33000*49
+        assert struct.unpack_from('<Biii',data,len(data)-13)==(3,98997,98998,98999)
+        upload('blocks.ply',binary,'blocks.ply · 33,000 三角面')
+        assert convert('stl') == bytes(80)+struct.pack('<I',33000)+tri*33000
         upload('blocks.off', convert('off'), 'blocks.off · 33,000 三角面')
         assert convert('stl') == bytes(80)+struct.pack('<I',33000)+tri*33000
         upload('mesh.obj', b'v 0 0 0\nv 1 0 0\nv 0 1 0\n'+b'f 1 2 3\n'*140000, '140,000 三角面')
