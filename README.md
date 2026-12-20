@@ -1,8 +1,8 @@
 <h1 align="center"><img src="showcase/identity.svg" width="100%" alt="Sculta Rattle · Rust → Rattle · OBJ"></h1>
 
 <p align="center">
-  <strong>Sculta 是基于 Rattle 的开源三维建模工具。</strong> 通过 MCP 让 AI 生成参数化零件、定位齿轮干涉、分析齿轮驱动的活塞和四连杆运动并导出 CSV 和 MP4。在离线 Studio 中查看大型 OBJ 和 STL 模型。<br>
-  <strong>Sculta is an open-source 3D modeling toolkit built with Rattle.</strong> Use MCP to design parametric parts with AI, trace gear interference, analyze gear-driven pistons and four-bar linkages and export CSV reports and MP4 animations. Explore large OBJ and STL models offline in Studio.
+  <strong>Sculta 是基于 Rattle 的开源三维建模工具。</strong> 通过 MCP 让 AI 生成参数化零件、定位齿轮干涉、分析齿轮驱动的凸轮、活塞和四连杆运动并导出 CSV 和 MP4。在离线 Studio 中查看大型 OBJ 和 STL 模型。<br>
+  <strong>Sculta is an open-source 3D modeling toolkit built with Rattle.</strong> Use MCP to design parametric parts with AI, trace gear interference, analyze cams, pistons and four-bar linkages, and export CSV reports and MP4 animations. Explore large OBJ and STL models offline in Studio.
 </p>
 
 <p align="center">
@@ -90,6 +90,20 @@ Pass the stages to `sculta_slider_crank` in power flow order.
 各轴转速依次为 +120、−60、+30 rpm，曲柄周期为 2 秒。视频中的 S0 是输入轴，最后一轴带动曲柄。CSV 新增各轴相对起始位置的累计转角。省略齿轮参数即可沿用直接驱动和原有 CSV 格式。
 
 Each external pair reverses rotation. The driven gear shares a shaft with the next driver. Use up to four pairs with 18–120 teeth per gear. Input and crank speeds are limited to ±120 rpm, excluding zero. `shaft_rpm` preserves direction and `reduction_ratio` is the absolute input speed divided by crank speed. `start_deg` sets the crank position independently of shaft travel. Indicators show angular travel at frame times and may alias at high intermediate speeds. This ideal speed model omits tooth geometry, backlash and torque.
+
+#### 盘形凸轮 · Radial cam
+
+> 设计基圆半径 20、升程 10、厚度 6 的凸轮。推程 120°，远休止 60°，回程 120°，其余 60° 近休止。输出 STL、运动曲线动画和逐帧数据。
+
+Call `sculta_cam` with the following settings for one revolution in two seconds.
+
+```json
+{"base_radius":20,"lift":10,"width":6,"rise_deg":120,"high_dwell_deg":60,"return_deg":120,"rpm":30,"seconds":2,"fps":24,"mesh":"stl"}
+```
+
+采用摆线运动规律和沿 +Y 移动的对心尖顶从动件。CSV 按秒记录转角、升程、速度、加速度及压力角绝对值。峰值只覆盖采样时刻。可使用 `gear_stages` 驱动，负转速沿同一轮廓反向运行。
+
+Use one length unit throughout. Positive angles rotate counterclockwise. The remaining angle is low dwell. Set `video` and `export_csv` to false to skip those files. Optional `mesh` accepts `obj` or `stl` and returns a solid disk in `model.path` at zero rotation with a 0.5° profile step and no bore. The video and CSV start at `start_deg`. The ideal point follower model excludes roller compensation, forces and manufacturing tolerances.
 
 #### 四连杆轨迹 · Four-bar linkage
 

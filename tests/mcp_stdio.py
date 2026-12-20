@@ -498,6 +498,30 @@ async def exercise(folder):
         for bad in [dict(output=25), dict(output=15), dict(crank=80), dict(trace_fraction=2)]:
             assert (await client.call_tool("sculta_four_bar", linkage | bad)).isError
         assert set(folder.iterdir()) == before
+        cam_args = dict(base_radius=20, lift=10, rpm=60, seconds=1, fps=12)
+        cam = (await invoke("cam", **cam_args, mesh="stl")).structuredContent
+        assert cam["low_dwell_deg"] == 60 and cam["period_seconds"] == 1
+        clip = read_frames(cam["path"])
+        assert next(clip)["size"] == (960, 540) and sum(1 for _ in clip) == 12
+        with Path(cam["csv_path"]).open(newline="") as source:
+            cycle = [{k:float(v) for k,v in row.items()} for row in csv.DictReader(source)]
+        assert len(cycle) == 12
+        for i, travel in [(0,0), (2,5), (4,10), (5,10), (6,10), (8,5), (10,0), (11,0)]:
+            assert math.isclose(cycle[i]["displacement"], travel, abs_tol=1e-10)
+        assert math.isclose(cycle[2]["velocity"], 60)
+        assert math.isclose(cycle[8]["velocity"], -60)
+        assert cycle[5]["velocity"] == cycle[5]["acceleration"] == 0
+        assert cam["sampled_peak_pressure_deg"] == max(p["pressure_deg"] for p in cycle)
+        back = (await invoke("cam", **cam_args, mesh="obj", video=False, start_deg=60,
+                             gear_stages=[dict(driver=20, driven=40)])).structuredContent
+        assert back["cam_rpm"] == -30 and back["path"] is None
+        with Path(back["csv_path"]).open(newline="") as source:
+            assert math.isclose(float(next(csv.DictReader(source))["velocity"]), -30)
+        for item in (cam, back):
+            assert (await inspect(Path(item["model"]["path"]).name))["solid_check_passed"]
+        before = set(folder.iterdir())
+        assert (await client.call_tool("sculta_cam", cam_args | {"rise_deg":200})).isError
+        assert set(folder.iterdir()) == before
         print("Mechanical parts, flange contours and planetary assembly passed")
 
 
