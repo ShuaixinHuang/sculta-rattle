@@ -57,9 +57,10 @@ def main():
         target_dir = Path(tmp) / "安装 测试"
         target_dir.mkdir()
         if os.name == "nt":
-            subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
+            subprocess.run([shutil.which("pwsh") or "powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
                             "$ErrorActionPreference='Stop'; Expand-Archive -LiteralPath $env:SCULTA_ZIP -DestinationPath $env:SCULTA_DIR"],
-                           env=dict(os.environ, SCULTA_ZIP=str(archive), SCULTA_DIR=str(target_dir)),
+                           env=dict({k:v for k,v in os.environ.items() if k.upper() != "PSMODULEPATH"},
+                                    SCULTA_ZIP=str(archive), SCULTA_DIR=str(target_dir)),
                            check=True)
         elif system == "Darwin":
             subprocess.run(["ditto", "-x", "-k", archive, target_dir], check=True)
