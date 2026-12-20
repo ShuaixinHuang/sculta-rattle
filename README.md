@@ -1,8 +1,8 @@
 <h1 align="center"><img src="showcase/identity.svg" width="100%" alt="Sculta Rattle · Rust → Rattle · OBJ"></h1>
 
 <p align="center">
-  <strong>Sculta 是基于 Rattle 的开源三维建模工具。</strong> 通过 MCP 从 STEP 底板识别孔槽并生成工程图，或设计带圆角型腔和腰形槽的底板，一次生成 STEP 实体、PDF 三视图、分层 DXF、CSV、STL 和 3MF。还可生成参数化零件、定位齿轮干涉、分析凸轮、活塞和四连杆运动并导出动画。通过 MCP 在 3MF 与 OBJ、STL 之间转换闭合网格。在离线 Studio 中查看和转换 GLB、glTF、OBJ、STL、PLY（文本和二进制）、OFF 大模型。<br>
-  <strong>Sculta is an open-source 3D modeling toolkit built with Rattle.</strong> Extract hole and pocket dimensions from STEP plates. Generate STEP solids, plate drawings, DXF profiles, CSV feature tables, STL and 3MF meshes in one MCP call. Use MCP to design parametric parts with AI, trace gear interference, analyze cams, pistons and four-bar linkages, and export CSV reports and MP4 animations. Convert closed meshes between 3MF and OBJ or STL via MCP. View and convert GLB, glTF, OBJ, STL, ASCII and binary PLY, and OFF meshes offline in Studio.
+  <strong>Sculta 是用 Rattle 开发的开源三维建模工具。</strong> 通过 MCP，让 AI 根据尺寸生成参数化零件、检查齿轮干涉或制作机构运动动画。设计底板时，指定孔位、槽宽和型腔深度，即可一次生成 STEP 实体和 PDF 三视图。用离线 Studio 查看模型、转换格式。<br>
+  <strong>Sculta is an open-source 3D modeling toolkit built with Rattle.</strong> Connect an AI assistant via MCP to create parametric parts, check gear interference, or animate mechanisms. For a mounting plate, specify hole positions, slot widths, and pocket depths to generate a STEP solid and a three-view PDF drawing in one call. Use Studio offline to inspect models and convert files.
 </p>
 
 <p align="center">
