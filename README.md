@@ -1,8 +1,8 @@
 <h1 align="center"><img src="showcase/identity.svg" width="100%" alt="Sculta Rattle · Rust → Rattle · OBJ"></h1>
 
 <p align="center">
-  <strong>Sculta 是基于 Rattle 的开源三维建模工具。</strong> 通过 MCP 让 AI 生成参数化零件、定位齿轮干涉、分析多级齿轮驱动的活塞运动并导出 CSV 和 MP4。在离线 Studio 中查看大型 OBJ 和 STL 模型。<br>
-  <strong>Sculta is an open-source 3D modeling toolkit built with Rattle.</strong> Use MCP to design parametric parts with AI, trace gear interference, analyze gear-driven pistons and export CSV reports and MP4 animations. Explore large OBJ and STL models offline in Studio.
+  <strong>Sculta 是基于 Rattle 的开源三维建模工具。</strong> 通过 MCP 让 AI 生成参数化零件、定位齿轮干涉、分析齿轮驱动的活塞和四连杆运动并导出 CSV 和 MP4。在离线 Studio 中查看大型 OBJ 和 STL 模型。<br>
+  <strong>Sculta is an open-source 3D modeling toolkit built with Rattle.</strong> Use MCP to design parametric parts with AI, trace gear interference, analyze gear-driven pistons and four-bar linkages and export CSV reports and MP4 animations. Explore large OBJ and STL models offline in Studio.
 </p>
 
 <p align="center">
@@ -90,6 +90,20 @@ Pass the stages to `sculta_slider_crank` in power flow order.
 各轴转速依次为 +120、−60、+30 rpm，曲柄周期为 2 秒。视频中的 S0 是输入轴，最后一轴带动曲柄。CSV 新增各轴相对起始位置的累计转角。省略齿轮参数即可沿用直接驱动和原有 CSV 格式。
 
 Each external pair reverses rotation. The driven gear shares a shaft with the next driver. Use up to four pairs with 18–120 teeth per gear. Input and crank speeds are limited to ±120 rpm, excluding zero. `shaft_rpm` preserves direction and `reduction_ratio` is the absolute input speed divided by crank speed. `start_deg` sets the crank position independently of shaft travel. Indicators show angular travel at frame times and may alias at high intermediate speeds. This ideal speed model omits tooth geometry, backlash and torque.
+
+#### 四连杆轨迹 · Four-bar linkage
+
+> 机架长 80，曲柄长 20，连杆长 75，输出杆长 55。追踪连杆中点一整圈，输出动画、逐帧坐标和采样中最小的传动角。
+
+Call `sculta_four_bar` with lengths in one unit. This example records one turn at 30 rpm.
+
+```json
+{"ground":80,"crank":20,"coupler":75,"output":55,"branch":"left","trace_fraction":0.5,"rpm":30,"seconds":2,"fps":24}
+```
+
+固定铰点位于 (0, 0) 和 (80, 0)。从曲柄销朝输出杆固定铰点看，`left` 和 `right` 选择活动铰点所在的一侧。`trace_fraction` 从曲柄销 (0) 到活动铰点 (1)。视频用红线标出轨迹。可复用上方的 `gear_stages`，或将 `video` 和 `export_csv` 都设为 false，仅获取摘要。
+
+The CSV records time, crank angle, both moving joints, the tracked point, output angle from +X (−180° to 180°) and the smaller angle between coupler and output lines. The reported minimum covers sampled times only. Full rotation requires the crank pin distance to the fixed output pivot to stay strictly between the difference and sum of the other two moving link lengths. Tangent and unreachable layouts are rejected before export. The planar model omits link collisions and loads.
 
 #### 行星齿轮动画 · Planetary motion
 

@@ -467,6 +467,37 @@ async def exercise(folder):
             assert (await client.call_tool("sculta_slider_crank", dict(
                 crank_radius=10, rod_length=40, rpm=120, gear_stages=invalid))).isError
         assert set(folder.iterdir()) == before
+        linkage = dict(ground=80, crank=20, coupler=75, output=55, rpm=60,
+                       fps=12, seconds=1, trace_fraction=.25)
+        for branch, sign in [("left", 1), ("right", -1)]:
+            result = (await invoke("four_bar", **linkage, branch=branch,
+                                   video=sign == 1)).structuredContent
+            if sign == 1:
+                clip = read_frames(result["path"])
+                assert next(clip)["size"] == (960, 540)
+                assert sum(1 for _ in clip) == 12
+            else:
+                assert result["path"] is None
+            with Path(result["csv_path"]).open(newline="") as source:
+                poses = [{k:float(v) for k,v in r.items()} for r in csv.DictReader(source)]
+            assert len(poses) == 12 and poses[0]["joint_y"]*sign > 0
+            for p in poses:
+                x, y = p["pin_x"], p["pin_y"]
+                u, v = p["joint_x"], p["joint_y"]
+                assert math.isclose(math.hypot(x-u, y-v), 75)
+                assert math.isclose(math.hypot(u-80, v), 55)
+                assert math.isclose(p["trace_x"], .75*x+.25*u, abs_tol=1e-10)
+                assert math.isclose(p["trace_y"], .75*y+.25*v, abs_tol=1e-10)
+                cosine = ((u-x)*(u-80)+(v-y)*v)/(75*55)
+                assert math.isclose(p["transmission_deg"], math.degrees(math.acos(abs(cosine))))
+            assert min(p["transmission_deg"] for p in poses) == result["sampled_min_transmission_deg"]
+        before = set(folder.iterdir())
+        driven = (await invoke("four_bar", **linkage, video=False, export_csv=False,
+                               gear_stages=[dict(driver=20, driven=40)])).structuredContent
+        assert driven["crank_rpm"] == -30 and driven["period_seconds"] == 2
+        for bad in [dict(output=25), dict(output=15), dict(crank=80), dict(trace_fraction=2)]:
+            assert (await client.call_tool("sculta_four_bar", linkage | bad)).isError
+        assert set(folder.iterdir()) == before
         print("Mechanical parts, flange contours and planetary assembly passed")
 
 
