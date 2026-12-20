@@ -409,7 +409,7 @@ def classify(cut, thickness):
                   radius=metric(diameters[0]/2) if arcs else 0.)
 
 
-def recognize(path):
+def split_plate(path):
     cq = cad_kernel()
     source = cq.importers.importStep(str(path))
     solids = source.solids().vals()
@@ -425,7 +425,12 @@ def recognize(path):
     stock = cq.Solid.makeBox(*dims)
     removed = stock.cut(local)
     if not removed.isValid() or len(removed.Solids()) > 12:
-        raise ValueError("Expected up to 12 independent top features")
+        raise ValueError("Expected up to 12 independent features")
+    return cq, dims, origin, local, removed
+
+
+def recognize(path):
+    cq, dims, origin, local, removed = split_plate(path)
     features = sorted((classify(c,dims[2]) for c in removed.Solids()),
                       key=lambda h:(isinstance(h,Pocket),h.y,h.x))
     validate(*dims, features, None)
@@ -436,6 +441,66 @@ def recognize(path):
         if not diff.isValid() or diff.Solids():
             raise ValueError("Reconstructed plate differs from STEP. Check side cuts, fillets or tapers")
     return dims, origin, features
+
+
+# Signed stock axes (U, V, outward), with U cross V pointing out of the part.
+FRAMES = ((1,2,3), (-1,2,-3), (2,3,1), (-2,3,-1), (-1,3,2), (1,3,-2))
+
+
+def face_plan(path):
+    from itertools import combinations
+
+    cq, dims, origin, _, removed = split_plate(path)
+    cuts = removed.Solids()
+    candidates = [{} for cut in cuts]
+    frames = {}
+
+    def label(i):
+        return ("+" if i > 0 else "-") + "XYZ"[abs(i)-1]
+
+    def axis(i):
+        return tuple(int(i == j)-int(i == -j) for j in (1,2,3))
+
+    for u,v,n in FRAMES:
+        face = label(n)
+        w,d,t = (dims[abs(i)-1] for i in (u,v,n))
+        start = tuple(length if -i in (u,v,n) else 0.
+                      for i,length in enumerate(dims,1))
+        plane = cq.Plane(start, xDir=axis(u), normal=axis(n))
+        corner = [round(o+s+t*k, 6) for o,s,k in zip(origin,start,axis(n))]
+        frames[face] = dict(face=face, u_axis=label(u), v_axis=label(v),
+                            origin_x_mm=corner[0], origin_y_mm=corner[1], origin_z_mm=corner[2])
+        for cut, options in zip(cuts,candidates):
+            rotated = cut.transformShape(plane.fG)
+            try:
+                h = classify(rotated,t)
+                validate(w,d,t,[h],None)
+            except ValueError:
+                continue
+            expected = cq.Solid.makeBox(w,d,t).cut(build_plate(cq,w,d,t,[h]).val())
+            if not expected.isValid():
+                raise ValueError("Invalid reconstructed feature")
+            for a,b in ((expected,rotated),(rotated,expected)):
+                diff = a.cut(b)
+                if not diff.isValid() or diff.Solids():
+                    break
+            else:
+                options[face] = dict(kind=h.kind(), u_mm=h.x, v_mm=h.y, depth_mm=h.depth or t,
+                    **{key+"_mm":getattr(h,key,None) for key in
+                       ("diameter","outer","recess_depth","width","height","radius")})
+
+    if any(not options for options in candidates):
+        raise ValueError("Unsupported or intersecting STEP features. No partial plan generated")
+    chosen = next(group for size in range(7) for group in combinations(frames,size)
+                  if all(any(face in options for face in group) for options in candidates))
+    rows = []
+    for options in candidates:
+        face = next(f for f in chosen if f in options)
+        rows.append(dict(setup=chosen.index(face)+1, **frames[face], **options[face],
+                         possible_faces=" ".join(options)))
+    rows.sort(key=lambda r:(r["setup"],r["v_mm"],r["u_mm"]))
+    return dict(stock_mm=dims, faces=list(chosen), operations=rows, unit="mm",
+                note="Geometry review only. Verify fixtures, reach and process order separately.")
 
 
 def register(server, write_output, encode_plate, output_dir):
@@ -500,10 +565,7 @@ def register(server, write_output, encode_plate, output_dir):
         """Recognize one axis-aligned rectangular STEP plate with top (+Z) cuts.
         Return local millimeter dimensions and reusable sculta_plate_drawing inputs.
         Set draw=false for analysis only. No thread or tolerance inference."""
-        path = output_dir()/filename
-        if (Path(filename).name != filename or path.suffix.lower() not in {".step",".stp"}
-                or path.is_symlink() or not path.is_file() or path.stat().st_size > 16*1024**2):
-            raise ValueError("Use a regular STEP or STP basename up to 16 MiB in the output directory")
+        path = step_input(filename)
         dims, origin, features = recognize(path)
         holes = [h for h in features if isinstance(h,Hole)]
         pockets = [h for h in features if isinstance(h,Pocket)]
@@ -514,3 +576,25 @@ def register(server, write_output, encode_plate, output_dir):
         return dict(source=filename, origin_mm=origin, unit="mm", parameters=parameters,
                     paths=result["paths"] if draw else {},
                     note="Geometry only. Review hole purpose, tolerances and thread callouts.")
+
+    def step_input(filename):
+        path = output_dir()/filename
+        if (Path(filename).name != filename or path.suffix.lower() not in {".step",".stp"}
+                or path.is_symlink() or not path.is_file() or path.stat().st_size > 16*1024**2):
+            raise ValueError("Use a regular STEP or STP basename up to 16 MiB in the output directory")
+        return path
+
+    @server.tool()
+    def sculta_step_plan(filename: str, export_csv: bool = True) -> dict[str,object]:
+        """Group independent STEP plate features by the fewest geometric entry faces.
+        U/V are measured from the listed world-space surface corner. Depth points inward."""
+        result = face_plan(step_input(filename))
+        rows = result["operations"]
+        result["paths"] = {}
+        if rows and export_csv:
+            stream = io.StringIO(newline="")
+            writer = csv.DictWriter(stream, fieldnames=list(rows[0]))
+            writer.writeheader()
+            writer.writerows(rows)
+            result["paths"]["csv"] = write_output("face-plan","csv",stream.getvalue().encode())
+        return result

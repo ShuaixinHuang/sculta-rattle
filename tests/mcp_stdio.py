@@ -628,10 +628,13 @@ async def exercise(folder):
         assert math.isclose(rounded["net_volume_mm3"],expected)
         assert math.isclose(rounded["mesh_volume_mm3"],expected,rel_tol=1e-5)
         for bad_name in ("../plate.step", "model.obj", "missing.stp"):
+            assert (await client.call_tool("sculta_step_plan", dict(filename=bad_name))).isError
             assert (await client.call_tool("sculta_step_plate", dict(filename=bad_name))).isError
         if step_ready:
             source = Path(rounded["paths"]["step"])
             before = set(folder.iterdir())
+            plan = (await invoke("step_plan", filename=source.name, export_csv=False)).structuredContent
+            assert plan["faces"] == ["+Z"] and plan["paths"] == {}
             scan = (await invoke("step_plate", filename=source.name, draw=False)).structuredContent
             assert scan["paths"] == {} and set(folder.iterdir()) == before
             assert scan["parameters"]["pockets"] == sorted(curves,key=lambda p:p["y"])

@@ -229,6 +229,12 @@ Set `radius` from zero to half the shorter side. The upper limit gives a horizon
 
 Install the optional STEP requirements above and restart MCP. `include_step` returns `paths.step` independently of STL and 3MF. CadQuery builds the solid from dimensions and reopens it to verify validity and volume. Threaded holes still require explicit nominal previews. STEP export applies to plate drawings only.
 
+##### 六面特征清单 · STEP face inventory
+
+将单个轴对齐的矩形板件放入 MCP 输出目录，调用 `sculta_step_plan`，参数为 `{"filename":"plate.step"}`。按几何上所需的最少进刀方向分组，通孔只列一次。每行包含所在面、世界坐标系下的面原点、局部 U/V 轴及中心坐标，深度向内量。设置 `export_csv=false` 只返回数据。最多支持 12 个独立特征，遇到相交或无法还原的切除体会拒绝整份清单。装夹、刀具可达性和工序顺序需另行审核。
+
+Call `sculta_step_plan` on one axis-aligned rectangular STEP plate in the MCP output directory. The CSV groups features by the fewest geometric entry directions. Through holes appear once with alternative faces listed. U/V offsets use the indicated world-space surface corner. Depth runs inward. Review fixtures, reach and sequencing separately. With STEP dependencies installed, run `python3 tests/step_faces.py`.
+
 ##### STEP 自动出图 · Drawings from STEP
 
 安装上述可选依赖，将可信的单实体底板放入 MCP 输出目录。调用 `sculta_step_plate`，只传文件名。工具从顶面识别通孔、平底盲孔、沉孔、矩形及圆角型腔和腰形槽，并返回 PDF 三视图、DXF 和 CSV。设置 `draw` 为 false 可仅分析。返回的 `parameters` 可以直接传给 `sculta_plate_drawing` 修改再出图。
@@ -554,6 +560,10 @@ Open `index.html` from the extracted ZIP and choose **Open OBJ / STL / PLY / OFF
 - Actual capacity depends on browser memory and GPU limits. Use the cancel button to release an unfinished import. Opening another file replaces the viewer's current mesh.
 
 ### [下载离线建模工具 · Download Sculta Studio ↓](https://github.com/ShuaixinHuang/sculta-rattle/raw/refs/heads/main/downloads/Sculta-Studio.zip)
+
+**macOS**　Mac 用户可下载上方 ZIP，解压后用浏览器打开 `index.html`。Linux x86-64 的 Rattle 编译器包不能在 macOS 上直接运行。MCP 和 STEP 功能需另行安装，尚未在 macOS 验证。
+
+On Mac, extract the Studio ZIP and open `index.html` in a browser. The packaged Rattle compiler targets Linux x86-64. MCP and STEP require separate installation and remain unverified on macOS.
 
 解压后用电脑浏览器打开 **index.html**。修改长方体或棱台尺寸，拖动旋转，选择 OBJ 或 STL 下载。另有 9 个固定姿态可预览，配套材质在 `models/`。  
 Extract and open **index.html** in a desktop browser. Edit a box or frustum, drag to orbit and export OBJ or binary STL. Explore nine fixed poses with companion materials in `models/`.
