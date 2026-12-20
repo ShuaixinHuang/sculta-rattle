@@ -522,6 +522,33 @@ async def exercise(folder):
         before = set(folder.iterdir())
         assert (await client.call_tool("sculta_cam", cam_args | {"rise_deg":200})).isError
         assert set(folder.iterdir()) == before
+        from zipfile import ZipFile
+        packed = (await invoke("3mf", filename=block_name)).structuredContent
+        package = Path(packed["path"])
+        assert packed["triangles"] == 12 and package.suffix == ".3mf"
+        with ZipFile(package) as archive:
+            assert archive.testzip() is None
+            entries = {k:archive.read(k) for k in archive.namelist()}
+        for fmt in ("obj", "stl"):
+            out = (await invoke("3mf", filename=package.name, format=fmt)).structuredContent
+            report = await inspect(Path(out["path"]).name, expected_xyz=[40,24,12])
+            assert report["solid_check_passed"] and report["dimensions_match"]
+            assert math.isclose(report["volume"], 11520)
+            if fmt == "stl":
+                again = (await invoke("3mf", filename=Path(out["path"]).name)).structuredContent
+                assert again["triangles"] == 12
+        def modified(name, old, new):
+            with ZipFile(folder/name, "w") as archive:
+                for key, data in entries.items():
+                    archive.writestr(key, data.replace(old,new))
+        modified("cm.3mf", b'millimeter', b'centimeter')
+        cm = (await invoke("3mf", filename="cm.3mf", format="obj")).structuredContent
+        assert (await inspect(Path(cm["path"]).name, expected_xyz=[400,240,120]))["dimensions_match"]
+        modified("invalid.3mf", b'<triangle v1="', b'<triangle v1="99999')
+        before = set(folder.iterdir())
+        for name in ("invalid.3mf", "../cm.3mf"):
+            assert (await client.call_tool("sculta_3mf", dict(filename=name, format="obj"))).isError
+        assert set(folder.iterdir()) == before
         print("Mechanical parts, flange contours and planetary assembly passed")
 
 

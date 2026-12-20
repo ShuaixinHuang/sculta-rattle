@@ -1,8 +1,8 @@
 <h1 align="center"><img src="showcase/identity.svg" width="100%" alt="Sculta Rattle · Rust → Rattle · OBJ"></h1>
 
 <p align="center">
-  <strong>Sculta 是基于 Rattle 的开源三维建模工具。</strong> 通过 MCP 让 AI 生成参数化零件、定位齿轮干涉、分析齿轮驱动的凸轮、活塞和四连杆运动并导出 CSV 和 MP4。在离线 Studio 中查看和转换 GLB、glTF、OBJ、STL、PLY（文本和二进制）、OFF 大模型。<br>
-  <strong>Sculta is an open-source 3D modeling toolkit built with Rattle.</strong> Use MCP to design parametric parts with AI, trace gear interference, analyze cams, pistons and four-bar linkages, and export CSV reports and MP4 animations. View and convert GLB, glTF, OBJ, STL, ASCII and binary PLY, and OFF meshes offline in Studio.
+  <strong>Sculta 是基于 Rattle 的开源三维建模工具。</strong> 通过 MCP 让 AI 生成参数化零件、定位齿轮干涉、分析齿轮驱动的凸轮、活塞和四连杆运动并导出 CSV 和 MP4。通过 MCP 在 3MF 与 OBJ、STL 之间转换闭合网格。在离线 Studio 中查看和转换 GLB、glTF、OBJ、STL、PLY（文本和二进制）、OFF 大模型。<br>
+  <strong>Sculta is an open-source 3D modeling toolkit built with Rattle.</strong> Use MCP to design parametric parts with AI, trace gear interference, analyze cams, pistons and four-bar linkages, and export CSV reports and MP4 animations. Convert closed meshes between 3MF and OBJ or STL via MCP. View and convert GLB, glTF, OBJ, STL, ASCII and binary PLY, and OFF meshes offline in Studio.
 </p>
 
 <p align="center">
@@ -167,6 +167,20 @@ For clients using `mcpServers`, replace the paths and restart the client.
 The corresponding call is `sculta_pipe` with `{"outer_radius":12,"inner_radius":9,"height":30,"segments":96,"format":"stl"}`.
 Other tools: `sculta_box`, `sculta_frustum`, `sculta_cylinder`, `sculta_cone`, `sculta_sphere`, `sculta_torus`, `sculta_revolve`.
 All eight save unique local files (OBJ by default, binary STL on request) and return the path, byte size, XYZ extents and mesh counts. Output defaults to `build/models`. Units are chosen by the caller. Open the saved path in Studio for preview. The server can also edit local solids using the following tool.
+
+#### 3MF 交换 · 3D printing via MCP
+
+更新依赖并重启 MCP 服务。把闭合的 OBJ 或二进制 STL 放入输出目录，调用 `sculta_3mf`。输入坐标按毫米解释。导入 3MF 时，将返回的文件名填入第二个示例。
+
+```json
+{"filename":"housing.obj","format":"3mf"}
+```
+
+```json
+{"filename":"converted-EXAMPLE.3mf","format":"stl"}
+```
+
+Run `.venv/bin/python -m pip install -r tools/requirements-mcp.txt` and restart MCP. Use basenames only. Choose `obj` or `stl` for 3MF imports. The converter applies the build transform and converts lengths to millimeters. One Core mesh object and one build item, up to 100,000 triangles, 16 MiB input and 16 MiB model XML. Geometry only. Components, required extensions, colors and slicer settings are outside this workflow. Check scale and orientation in your slicer. The offline viewer can open the converted OBJ or STL.
 
 #### 参数化机械零件 · Mechanical parts
 
