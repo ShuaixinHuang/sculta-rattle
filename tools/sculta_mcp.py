@@ -933,7 +933,7 @@ def encode_plate(solid):
 planetary_motion.register(server, write_output)
 slider_crank.register(server, write_output)
 four_bar.register(server, write_output)
-plate_drawing.register(server, write_output, encode_plate)
+plate_drawing.register(server, write_output, encode_plate, lambda: OUTPUT)
 radial_cam.register(server, write_output, export_component)
 
 
