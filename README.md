@@ -6,8 +6,134 @@
 </p>
 
 <p align="center">
-  <a href="#films">宣传片 · Films</a>　/　<a href="#build-and-run">快速开始 · Quick start</a>　/　<a href="#box-benchmarks">性能 · Benchmarks</a>　/　<a href="#gallery">模型 · Gallery</a>　/　<a href="#migration">迁移 · Migration</a>
+  <a href="#box-benchmarks">性能 · Benchmarks</a>　/　<a href="#gallery">模型 · Gallery</a>　/　<a href="#films">宣传片 · Films</a>　/　<a href="#build-and-run">快速开始 · Quick start</a>　/　<a href="#migration">迁移 · Migration</a>
 </p>
+
+<a name="box-benchmarks"></a>
+
+## 性能对比 · Box benchmarks
+
+| **28.1×** | **−14.9%** | **10/10** |
+| :---: | :---: | :---: |
+| 盒体生成吞吐量<br>Box throughput | OBJ 批量导出耗时<br>Batch export time | 输出逐字节一致<br>Byte-identical runs |
+
+<p align="center"><sub>Sculta Rattle vs. Sculta 原版 · Original Sculta　/　<a href="benchmarks/box/summary.csv">10 轮中位数 · Median of 10 runs</a></sub></p>
+
+**Sculta Rattle 与原版 Sculta** 在同一台 AMD EPYC 9V74 上使用 rustc 1.85.1 编译，表中耗时取 10 轮中位数。  
+**Sculta Rattle and original Sculta** were built with rustc 1.85.1 on the same AMD EPYC 9V74 host. Times are medians of ten runs.
+
+| 每轮任务 · Workload | Sculta | Sculta Rattle | 结果 · Result |
+| :--- | ---: | ---: | ---: |
+| 50 万个盒体 · 500k boxes | 200.33 ms | 7.13 ms | **28.1×** throughput |
+| 内存格式化 · Format 30k records | 91.38 ms | 77.25 ms | **−15.5%** |
+| OBJ 写盘 · Export 30k records | 91.92 ms | 78.20 ms | **−14.9%** |
+| OBJ 文件大小 · File size | 7,986,056 B | 7,986,056 B | **0 B** |
+
+Sculta Rattle 直接把 8 个顶点和 6 个面写进定长数组，省去构建和转换通用网格的开销。加入文本格式化和写盘后，整体导出速度为原版的 **1.18 倍**。10 轮输出均逐字节一致。
+
+Sculta Rattle writes eight vertices and six faces directly into fixed-size arrays, avoiding general mesh allocation and conversion. Including formatting and disk writes, export runs **1.18×** as fast. All ten file pairs matched byte for byte.
+
+[296 条原始记录 · Raw data](benchmarks/box/raw.csv)　·　[汇总 · Summary](benchmarks/box/summary.csv)　·　[环境 · Environment](benchmarks/box/environment.txt)
+
+<details>
+<summary>测量方法与版本 · Method and revisions</summary>
+
+原始数据中的 `forma` 对应原版 Sculta，`port` 对应 Sculta Rattle，`cli` 为兼容构建。  
+In the CSVs, `forma` denotes original Sculta, `port` the adapted Sculta Rattle kernel and `cli` the compatibility build. Group by `test` and `variant` and take the median of `ms`.
+
+- Linux x86-64, AMD EPYC 9V74, rustc 1.85.1, edition 2021, `-O`. Shared host with variable CPU frequency. One warm-up and ten timed rounds per variant, rotating order. Savings use unrounded medians.
+- The harness extracts [the original make_box](https://github.com/ShuaixinHuang/forma/blob/bbd102391bb58932fdbcc3a5865486ccb5245487/crates/forma-core/src/primitives.rs) and adapts [Sculta Rattle’s solid and corners](https://github.com/ShuaixinHuang/sculta-rattle/blob/e9a4624c4bd988ca0eb7787ae6db9f2facbd8b25/src/main.rt) to the same array layout. Both run single-threaded.
+- Each file round concatenates independent OBJ records into one file per variant using a 64 KiB buffer with flush, without fsync. All ten pairs matched byte for byte (7,986,056 bytes per file). File times ranged from 85.92–114.50 ms for Sculta and 72.82–84.11 ms for Sculta Rattle.
+
+</details>
+
+<a name="gallery"></a>
+
+## 动态模型 · Motion gallery
+
+12 段动画均可直接预览。点击模型查看 2160 × 2160 的 MP4。  
+Watch all 12 loops here. Select a model to open its 2160 × 2160 MP4.
+
+### 铠甲 · Armor
+
+| [**Aureon**](showcase/films/Aureon.mp4) | [**Vektor**](showcase/films/Vektor.mp4) |
+|:---:|:---:|
+| [![Aureon](showcase/loops/Aureon.webp)](showcase/films/Aureon.mp4) | [![Vektor](showcase/loops/Vektor.webp)](showcase/films/Vektor.mp4) |
+
+### 机械装配 · Machines
+
+| [**Kite**](showcase/films/Kite.mp4) | [**Scarab**](showcase/films/Scarab.mp4) | [**Bastion**](showcase/films/Bastion.mp4) |
+|:---:|:---:|:---:|
+| [![Kite](showcase/loops/Kite.webp)](showcase/films/Kite.mp4) | [![Scarab](showcase/loops/Scarab.webp)](showcase/films/Scarab.mp4) | [![Bastion](showcase/loops/Bastion.webp)](showcase/films/Bastion.mp4) |
+
+| [**Fist**](showcase/films/Fist.mp4) | [**Snap**](showcase/films/Snap.mp4) | [**Pulse**](showcase/films/Pulse.mp4) |
+|:---:|:---:|:---:|
+| [![Fist](showcase/loops/Fist.webp)](showcase/films/Fist.mp4) | [![Snap](showcase/loops/Snap.webp)](showcase/films/Snap.mp4) | [![Pulse](showcase/loops/Pulse.webp)](showcase/films/Pulse.mp4) |
+
+### 武器与机关 · Blades and mechanisms
+
+| [**Ember**](showcase/films/Ember.mp4) | [**Tempest**](showcase/films/Tempest.mp4) | [**Meridian**](showcase/films/Meridian.mp4) | [**Rime**](showcase/films/Rime.mp4) |
+|:---:|:---:|:---:|:---:|
+| [![Ember](showcase/loops/Ember.webp)](showcase/films/Ember.mp4) | [![Tempest](showcase/loops/Tempest.webp)](showcase/films/Tempest.mp4) | [![Meridian](showcase/loops/Meridian.webp)](showcase/films/Meridian.mp4) | [![Rime](showcase/loops/Rime.webp)](showcase/films/Rime.mp4) |
+
+**2,245 个零件 · 13,470 个四边形面**　/　**2,245 parts · 13,470 quads**
+
+[装配脚本](showcase/models.py)用长方体和矩形棱台构建六款机械模型。Grip 包含握拳和响指两段动作。两套铠甲与 Tempest、Meridian、Rime 为扩展作品。
+
+The [assembly scripts](showcase/models.py) combine boxes and frusta into six machines. Grip appears twice as Fist and Snap. The two suits, Tempest, Meridian and Rime are additional design studies.
+
+<details>
+<summary>Pulse Squad · 24 秒双语演示 / Original 24-second demos</summary>
+
+![Pulse Squad · English](showcase/demo.webp)
+
+![六款机械装备中文演示](showcase/demo-zh.webp)
+
+</details>
+
+<details>
+<summary>六款模型的零件数与复现步骤 · Parts and reproduction</summary>
+
+[Model generator](showcase/models.py) · [Renderer](showcase/render.py) · [Snap and formation](showcase/choreography.py)
+
+In *Pulse Squad*, a mechanical hand sends a signal to five other machines. The click lands at 4.88 seconds in both soundtracks. The two Pulse Squad README loops are silent. The snap is stylized for readability at 25 fps.
+
+The port extends the original Rust box routine with a shared frustum path and CLI.
+The six designs use only the two example meshes.
+
+| Model | Parts | Motion |
+| --- | ---: | --- |
+| Kite | 398 | Wing deployment and arm lift |
+| Grip | 401 | A 14-segment hand snaps its fingers and opens from a fist |
+| Ember | 360 | A two-sided guard unfolds around the blade |
+| Scarab | 350 | Two sets of three legs alternate |
+| Bastion | 370 | Turret swivel and barrel recoil |
+| Pulse | 366 | Opposing rotor spins |
+
+
+The Python showcase scales, rotates and places each part.
+
+From the repository root on Linux, use Python 3.10+ with NumPy and Pillow 10+.
+Rendering also requires a C++17 compiler, FFmpeg with libx264 and AAC, and
+Debian fonts-noto-cjk and fonts-dejavu-core in the default system locations.
+
+```sh
+make showcase-test      # regenerate build/*.obj and *.mtl, check exported faces
+make showcase-video     # English MP4 with original music
+make showcase-video-zh  # Chinese MP4
+python3 showcase/preview.py  # README loops from both films
+python3 showcase/pack.py     # OBJ/MTL archive including four hand poses
+```
+
+
+The motion tests check all 14 finger segments and the stationary palm. They also check fingertip proximity before the snap, separation after release and middle-finger travel.
+Tests verify indices, reverse edge pairs and outward winding per convex part.
+Parts may intersect. This is not a watertight union or a printability test.
+The renderer uses a software depth buffer and screen-space shading.
+
+</details>
+
+## 建模工具 · Modeling tools
 
 ### 让 AI 直接建模 · Local MCP server
 
@@ -340,12 +466,6 @@ Open `index.html` from the extracted ZIP and choose **Open OBJ / STL**. Drag to 
 解压后用电脑浏览器打开 **index.html**。修改长方体或棱台尺寸，拖动旋转，选择 OBJ 或 STL 下载。另有 9 个固定姿态可预览，配套材质在 `models/`。  
 Extract and open **index.html** in a desktop browser. Edit a box or frustum, drag to orbit and export OBJ or binary STL. Explore nine fixed poses with companion materials in `models/`.
 
-| **28.1×** | **−14.9%** | **10/10** |
-| :---: | :---: | :---: |
-| 盒体生成吞吐量<br>Box throughput | OBJ 批量导出耗时<br>Batch export time | 输出逐字节一致<br>Byte-identical runs |
-
-<p align="center"><sub>Sculta Rattle vs. Sculta 原版 · Original Sculta　/　<a href="benchmarks/box/summary.csv">10 轮中位数 · Median of 10 runs</a></sub></p>
-
 <a name="films"></a>
 
 ## 项目演示 · Films
@@ -427,124 +547,6 @@ Use `@tolerance` in any segment slot for per-arc sagitta in model units. Each ax
 - `sweep X Y ... -- DX DY Z ...` 沿折线平移严格凸截面，至少两站，Z 严格递增。Use the same polygon and two or more absolute offsets at increasing Z. Sections stay parallel to XY, without rotation or path-normal alignment.
 
 Segment counts are clamped to the listed ranges. The CLI closes both ends of an open profile and shares each pole across triangles. `make test` checks edges, Euler characteristic and signed volume. These commands run in the CLI. The offline Studio has its own JavaScript geometry.
-
-<a name="box-benchmarks"></a>
-
-## 性能对比 · Box benchmarks
-
-**Sculta Rattle 与原版 Sculta** 在同一台 AMD EPYC 9V74 上使用 rustc 1.85.1 编译，表中耗时取 10 轮中位数。  
-**Sculta Rattle and original Sculta** were built with rustc 1.85.1 on the same AMD EPYC 9V74 host. Times are medians of ten runs.
-
-| 每轮任务 · Workload | Sculta | Sculta Rattle | 结果 · Result |
-| :--- | ---: | ---: | ---: |
-| 50 万个盒体 · 500k boxes | 200.33 ms | 7.13 ms | **28.1×** throughput |
-| 内存格式化 · Format 30k records | 91.38 ms | 77.25 ms | **−15.5%** |
-| OBJ 写盘 · Export 30k records | 91.92 ms | 78.20 ms | **−14.9%** |
-| OBJ 文件大小 · File size | 7,986,056 B | 7,986,056 B | **0 B** |
-
-Sculta Rattle 直接把 8 个顶点和 6 个面写进定长数组，省去构建和转换通用网格的开销。加入文本格式化和写盘后，整体导出速度为原版的 **1.18 倍**。10 轮输出均逐字节一致。
-
-Sculta Rattle writes eight vertices and six faces directly into fixed-size arrays, avoiding general mesh allocation and conversion. Including formatting and disk writes, export runs **1.18×** as fast. All ten file pairs matched byte for byte.
-
-[296 条原始记录 · Raw data](benchmarks/box/raw.csv)　·　[汇总 · Summary](benchmarks/box/summary.csv)　·　[环境 · Environment](benchmarks/box/environment.txt)
-
-<details>
-<summary>测量方法与版本 · Method and revisions</summary>
-
-原始数据中的 `forma` 对应原版 Sculta，`port` 对应 Sculta Rattle，`cli` 为兼容构建。  
-In the CSVs, `forma` denotes original Sculta, `port` the adapted Sculta Rattle kernel and `cli` the compatibility build. Group by `test` and `variant` and take the median of `ms`.
-
-- Linux x86-64, AMD EPYC 9V74, rustc 1.85.1, edition 2021, `-O`. Shared host with variable CPU frequency. One warm-up and ten timed rounds per variant, rotating order. Savings use unrounded medians.
-- The harness extracts [the original make_box](https://github.com/ShuaixinHuang/forma/blob/bbd102391bb58932fdbcc3a5865486ccb5245487/crates/forma-core/src/primitives.rs) and adapts [Sculta Rattle’s solid and corners](https://github.com/ShuaixinHuang/sculta-rattle/blob/e9a4624c4bd988ca0eb7787ae6db9f2facbd8b25/src/main.rt) to the same array layout. Both run single-threaded.
-- Each file round concatenates independent OBJ records into one file per variant using a 64 KiB buffer with flush, without fsync. All ten pairs matched byte for byte (7,986,056 bytes per file). File times ranged from 85.92–114.50 ms for Sculta and 72.82–84.11 ms for Sculta Rattle.
-
-</details>
-
-<a name="gallery"></a>
-
-## 动态模型 · Motion gallery
-
-12 段动画均可直接预览。点击模型查看 2160 × 2160 的 MP4。  
-Watch all 12 loops here. Select a model to open its 2160 × 2160 MP4.
-
-### 铠甲 · Armor
-
-| [**Aureon**](showcase/films/Aureon.mp4) | [**Vektor**](showcase/films/Vektor.mp4) |
-|:---:|:---:|
-| [![Aureon](showcase/loops/Aureon.webp)](showcase/films/Aureon.mp4) | [![Vektor](showcase/loops/Vektor.webp)](showcase/films/Vektor.mp4) |
-
-### 机械装配 · Machines
-
-| [**Kite**](showcase/films/Kite.mp4) | [**Scarab**](showcase/films/Scarab.mp4) | [**Bastion**](showcase/films/Bastion.mp4) |
-|:---:|:---:|:---:|
-| [![Kite](showcase/loops/Kite.webp)](showcase/films/Kite.mp4) | [![Scarab](showcase/loops/Scarab.webp)](showcase/films/Scarab.mp4) | [![Bastion](showcase/loops/Bastion.webp)](showcase/films/Bastion.mp4) |
-
-| [**Fist**](showcase/films/Fist.mp4) | [**Snap**](showcase/films/Snap.mp4) | [**Pulse**](showcase/films/Pulse.mp4) |
-|:---:|:---:|:---:|
-| [![Fist](showcase/loops/Fist.webp)](showcase/films/Fist.mp4) | [![Snap](showcase/loops/Snap.webp)](showcase/films/Snap.mp4) | [![Pulse](showcase/loops/Pulse.webp)](showcase/films/Pulse.mp4) |
-
-### 武器与机关 · Blades and mechanisms
-
-| [**Ember**](showcase/films/Ember.mp4) | [**Tempest**](showcase/films/Tempest.mp4) | [**Meridian**](showcase/films/Meridian.mp4) | [**Rime**](showcase/films/Rime.mp4) |
-|:---:|:---:|:---:|:---:|
-| [![Ember](showcase/loops/Ember.webp)](showcase/films/Ember.mp4) | [![Tempest](showcase/loops/Tempest.webp)](showcase/films/Tempest.mp4) | [![Meridian](showcase/loops/Meridian.webp)](showcase/films/Meridian.mp4) | [![Rime](showcase/loops/Rime.webp)](showcase/films/Rime.mp4) |
-
-**2,245 个零件 · 13,470 个四边形面**　/　**2,245 parts · 13,470 quads**
-
-[装配脚本](showcase/models.py)用长方体和矩形棱台构建六款机械模型。Grip 包含握拳和响指两段动作。两套铠甲与 Tempest、Meridian、Rime 为扩展作品。
-
-The [assembly scripts](showcase/models.py) combine boxes and frusta into six machines. Grip appears twice as Fist and Snap. The two suits, Tempest, Meridian and Rime are additional design studies.
-
-<details>
-<summary>Pulse Squad · 24 秒双语演示 / Original 24-second demos</summary>
-
-![Pulse Squad · English](showcase/demo.webp)
-
-![六款机械装备中文演示](showcase/demo-zh.webp)
-
-</details>
-
-<details>
-<summary>六款模型的零件数与复现步骤 · Parts and reproduction</summary>
-
-[Model generator](showcase/models.py) · [Renderer](showcase/render.py) · [Snap and formation](showcase/choreography.py)
-
-In *Pulse Squad*, a mechanical hand sends a signal to five other machines. The click lands at 4.88 seconds in both soundtracks. The two Pulse Squad README loops are silent. The snap is stylized for readability at 25 fps.
-
-The port extends the original Rust box routine with a shared frustum path and CLI.
-The six designs use only the two example meshes.
-
-| Model | Parts | Motion |
-| --- | ---: | --- |
-| Kite | 398 | Wing deployment and arm lift |
-| Grip | 401 | A 14-segment hand snaps its fingers and opens from a fist |
-| Ember | 360 | A two-sided guard unfolds around the blade |
-| Scarab | 350 | Two sets of three legs alternate |
-| Bastion | 370 | Turret swivel and barrel recoil |
-| Pulse | 366 | Opposing rotor spins |
-
-
-The Python showcase scales, rotates and places each part.
-
-From the repository root on Linux, use Python 3.10+ with NumPy and Pillow 10+.
-Rendering also requires a C++17 compiler, FFmpeg with libx264 and AAC, and
-Debian fonts-noto-cjk and fonts-dejavu-core in the default system locations.
-
-```sh
-make showcase-test      # regenerate build/*.obj and *.mtl, check exported faces
-make showcase-video     # English MP4 with original music
-make showcase-video-zh  # Chinese MP4
-python3 showcase/preview.py  # README loops from both films
-python3 showcase/pack.py     # OBJ/MTL archive including four hand poses
-```
-
-
-The motion tests check all 14 finger segments and the stationary palm. They also check fingertip proximity before the snap, separation after release and middle-finger travel.
-Tests verify indices, reverse edge pairs and outward winding per convex part.
-Parts may intersect. This is not a watertight union or a printability test.
-The renderer uses a software depth buffer and screen-space shading.
-
-</details>
 
 <a name="migration"></a>
 
