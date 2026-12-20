@@ -1,5 +1,6 @@
 """Exercise the distributed page with networking disabled."""
 from pathlib import Path
+import time
 import base64
 import json
 import sys
@@ -94,9 +95,14 @@ with TemporaryDirectory() as tmp, sync_playwright() as pw:
         assert len(mesh)==184 and struct.unpack_from('<I',mesh,80)==(2,)
         assert struct.unpack_from('<12f',mesh,84)==(0,0,1,0,0,0,2,0,0,2,2,0)
         def convert(fmt):
+            # Pace consecutive downloads separately from the renderer.
+            time.sleep(.25)
+            print("Export", fmt, page.inner_text('#info'), flush=True)
             page.select_option('#format', fmt)
             with page.expect_download() as result:
                 page.click('#export')
+                page.wait_for_function("!document.querySelector('#export').disabled")
+                print("Export status", page.inner_text('#info'), flush=True)
             assert result.value.suggested_filename.endswith('.'+fmt)
             return result.value.path().read_bytes()
 
