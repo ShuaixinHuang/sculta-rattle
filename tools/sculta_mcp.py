@@ -13,6 +13,7 @@ import planetary_motion
 import slider_crank
 import four_bar
 import radial_cam
+import three_mf
 import argparse
 from array import array
 from itertools import product
@@ -919,6 +920,29 @@ planetary_motion.register(server, write_output)
 slider_crank.register(server, write_output)
 four_bar.register(server, write_output)
 radial_cam.register(server, write_output, export_component)
+
+
+@server.tool()
+def sculta_3mf(filename: str, format: Literal["3mf", "obj", "stl"] = "3mf") -> dict[str, object]:
+    """Convert a closed OBJ or binary STL in millimeters to 3MF, or a single 3MF
+    mesh to OBJ or binary STL in millimeters. Geometry only. Up to 100000 triangles."""
+    if Path(filename).suffix.lower() == ".3mf":
+        if format == "3mf":
+            raise ValueError("Choose obj or stl for a 3MF input")
+        path = OUTPUT / filename
+        if (Path(filename).name != filename or path.is_symlink() or not path.is_file()
+                or path.stat().st_size > three_mf.LIMIT):
+            raise ValueError("Expected a regular 3MF basename up to 16 MiB")
+        points, faces, unit = three_mf.unpack(path)
+        result = save_processed("converted", format, points, faces, len(faces))
+        return dict(path=result.path, triangles=len(faces), source_unit=unit, unit="millimeter")
+    if format != "3mf":
+        raise ValueError("Choose 3mf for OBJ or STL inputs")
+    points, faces = read_model(filename, limit=three_mf.FACES)
+    validate_mesh(points, faces)
+    data = three_mf.package(points, faces)
+    return dict(path=write_output("converted", "3mf", data), triangles=len(faces),
+                unit="millimeter", bytes=len(data))
 mechanical.register(server, make_primitive, export_component)
 
 

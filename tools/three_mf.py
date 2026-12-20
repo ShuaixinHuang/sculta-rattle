@@ -1,0 +1,82 @@
+"""Single-solid 3MF Core interchange for Sculta MCP."""
+# SPDX-License-Identifier: GPL-3.0-or-later
+from io import BytesIO
+from zipfile import ZIP_DEFLATED, ZipFile
+
+import numpy as np
+from defusedxml.ElementTree import fromstring
+
+CORE = "http://schemas.microsoft.com/3dmanufacturing/core/2015/02"
+REL = "http://schemas.openxmlformats.org/package/2006/relationships"
+MODEL = "http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"
+UNITS = {"micron": .001, "millimeter": 1., "centimeter": 10.,
+         "inch": 25.4, "foot": 304.8, "meter": 1000.}
+LIMIT = 16 * 1024**2
+FACES = 100000
+
+
+def package(points, faces):
+    data = BytesIO()
+    with ZipFile(data, "w", ZIP_DEFLATED) as archive:
+        archive.writestr("[Content_Types].xml",
+            '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+            '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+            '<Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/>'
+            '</Types>')
+        archive.writestr("_rels/.rels", f'<Relationships xmlns="{REL}">'
+            f'<Relationship Target="/3D/3dmodel.model" Id="rel0" Type="{MODEL}"/></Relationships>')
+        vertices = ''.join(f'<vertex x="{x}" y="{y}" z="{z}"/>' for x,y,z in points.tolist())
+        triangles = ''.join(f'<triangle v1="{a}" v2="{b}" v3="{c}"/>' for a,b,c in faces.tolist())
+        xml = (f'<model unit="millimeter" xml:lang="en-US" xmlns="{CORE}">'
+               '<resources><object id="1" type="model"><mesh>'
+               f'<vertices>{vertices}</vertices><triangles>{triangles}</triangles>'
+               '</mesh></object></resources><build><item objectid="1"/></build></model>')
+        if len(xml) > LIMIT:
+            raise ValueError("Reduce mesh size for 3MF export")
+        archive.writestr("3D/3dmodel.model", xml)
+    return data.getvalue()
+
+
+def read_part(archive, name, limit):
+    info = archive.getinfo(name)
+    if info.file_size > limit:
+        raise ValueError("3MF part too large")
+    return fromstring(archive.read(info), forbid_dtd=True)
+
+
+def unpack(path):
+    with ZipFile(path) as archive:
+        rels = read_part(archive, "_rels/.rels", 65536)
+        links = [r for r in rels.findall(f"{{{REL}}}Relationship") if r.get("Type") == MODEL]
+        if len(links) != 1 or links[0].get("TargetMode", "Internal") != "Internal":
+            raise ValueError("Expected one internal 3MF model")
+        root = read_part(archive, links[0].attrib["Target"].lstrip("/"), LIMIT)
+    ns = {"": CORE}
+    if root.tag != f"{{{CORE}}}model" or root.get("requiredextensions"):
+        raise ValueError("Expected a 3MF Core model without required extensions")
+    items = root.findall("build/item", ns)
+    objects = root.findall("resources/object", ns)
+    if len(items) != 1 or len(objects) != 1 or items[0].attrib["objectid"] != objects[0].attrib["id"]:
+        raise ValueError("Use a single 3MF object and build item")
+    obj = objects[0]
+    if obj.get("type", "model") != "model" or obj.find("mesh", ns) is None:
+        raise ValueError("Expected one direct mesh without components")
+    vertices = obj.findall("mesh/vertices/vertex", ns)
+    triangles = obj.findall("mesh/triangles/triangle", ns)
+    if not 0 < len(vertices) <= 3*FACES or not 0 < len(triangles) <= FACES:
+        raise ValueError("Expected a mesh with at most 100000 triangles")
+    p = np.array([[float(v.attrib[k]) for k in ("x","y","z")] for v in vertices])
+    f = np.array([[int(t.attrib[k]) for k in ("v1","v2","v3")] for t in triangles], dtype=np.int64)
+    if f.min() < 0 or f.max() >= len(p):
+        raise ValueError("Invalid 3MF vertex index")
+    unit = root.get("unit", "millimeter")
+    if unit not in UNITS:
+        raise ValueError("Unsupported 3MF unit")
+    if "transform" in items[0].attrib:
+        m = np.array([float(x) for x in items[0].attrib["transform"].split()]).reshape(4,3)
+        if not np.isfinite(m).all() or np.linalg.det(m[:3]) == 0:
+            raise ValueError("Invalid 3MF transform")
+        p = p @ m[:3] + m[3]
+        if np.linalg.det(m[:3]) < 0:
+            f = f[:, [0,2,1]]
+    return p*UNITS[unit], f, unit
