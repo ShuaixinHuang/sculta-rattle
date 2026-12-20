@@ -616,6 +616,29 @@ async def exercise(folder):
             args = mixed | dict(holes=mixed["holes"]+[bad])
             assert (await client.call_tool("sculta_plate_drawing", args)).isError
         assert set(folder.iterdir()) == before
+        import importlib.util
+        step_ready = importlib.util.find_spec("cadquery") is not None
+        curves = [dict(x=30,y=20,width=40,height=16,depth=5,radius=8),
+                  dict(x=30,y=55,width=40,height=24,depth=8,radius=4),
+                  dict(x=75,y=40,width=12,height=48,depth=5,radius=6)]
+        rounded = (await invoke("plate_drawing", **plate_args, holes=[], pockets=curves,
+                                include_models=True, include_step=step_ready)).structuredContent
+        area_loss = (4-math.pi)*(8**2*5+4**2*8+6**2*5)
+        expected = 100*80*20-40*16*5-40*24*8-12*48*5+area_loss
+        assert math.isclose(rounded["net_volume_mm3"],expected)
+        assert math.isclose(rounded["mesh_volume_mm3"],expected,rel_tol=1e-5)
+        if step_ready:
+            assert Path(rounded["paths"]["step"]).read_bytes().startswith(b"ISO-10303-21")
+        contours = list(ezdxf.readfile(rounded["paths"]["dxf"]).modelspace())[1:]
+        assert [len(e) for e in contours] == [6,8,6]
+        assert all(e.closed and sum(bool(v[4]) for v in e)==4 for e in contours)
+        with open(rounded["paths"]["csv"], newline="") as stream:
+            assert [float(r["radius_mm"]) for r in csv.DictReader(stream)] == [8,4,6]
+        before = set(folder.iterdir())
+        for bad in [dict(pockets=[curves[0] | dict(radius=9)],holes=[]),
+                    dict(pockets=curves,holes=[dict(x=54,y=20,diameter=8)])]:
+            assert (await client.call_tool("sculta_plate_drawing", plate_args | bad)).isError
+        assert set(folder.iterdir()) == before
         print("Mechanical parts, flange contours and planetary assembly passed")
 
 

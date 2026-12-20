@@ -1,8 +1,8 @@
 <h1 align="center"><img src="showcase/identity.svg" width="100%" alt="Sculta Rattle · Rust → Rattle · OBJ"></h1>
 
 <p align="center">
-  <strong>Sculta 是基于 Rattle 的开源三维建模工具。</strong> 通过 MCP 让 AI 绘制带盲孔、沉孔和型腔的底板三视图、同步导出 PDF、分层 DXF、CSV、STL 和 3MF、生成参数化零件、定位齿轮干涉、分析齿轮驱动的凸轮、活塞和四连杆运动并导出 CSV 和 MP4。通过 MCP 在 3MF 与 OBJ、STL 之间转换闭合网格。在离线 Studio 中查看和转换 GLB、glTF、OBJ、STL、PLY（文本和二进制）、OFF 大模型。<br>
-  <strong>Sculta is an open-source 3D modeling toolkit built with Rattle.</strong> Generate matching plate drawings, DXF profiles, CSV feature tables, STL and 3MF solids in one MCP call. Use MCP to design parametric parts with AI, trace gear interference, analyze cams, pistons and four-bar linkages, and export CSV reports and MP4 animations. Convert closed meshes between 3MF and OBJ or STL via MCP. View and convert GLB, glTF, OBJ, STL, ASCII and binary PLY, and OFF meshes offline in Studio.
+  <strong>Sculta 是基于 Rattle 的开源三维建模工具。</strong> 通过 MCP 设计带圆角型腔和腰形槽的底板，一次生成 STEP 实体、PDF 三视图、分层 DXF、CSV、STL 和 3MF。还可生成参数化零件、定位齿轮干涉、分析凸轮、活塞和四连杆运动并导出动画。通过 MCP 在 3MF 与 OBJ、STL 之间转换闭合网格。在离线 Studio 中查看和转换 GLB、glTF、OBJ、STL、PLY（文本和二进制）、OFF 大模型。<br>
+  <strong>Sculta is an open-source 3D modeling toolkit built with Rattle.</strong> Generate STEP solids, plate drawings, DXF profiles, CSV feature tables, STL and 3MF meshes in one MCP call. Use MCP to design parametric parts with AI, trace gear interference, analyze cams, pistons and four-bar linkages, and export CSV reports and MP4 animations. Convert closed meshes between 3MF and OBJ or STL via MCP. View and convert GLB, glTF, OBJ, STL, ASCII and binary PLY, and OFF meshes offline in Studio.
 </p>
 
 <p align="center">
@@ -197,7 +197,7 @@ The A3 PDF uses third-angle projection and a coordinate table. Use the stated di
  "pockets":[{"x":80,"y":24,"width":76,"height":16,"depth":6}]}
 ```
 
-所有 XY 为中心坐标。深度从顶面向下量，省略孔深表示贯通。矩形槽按理想直角绘制，宽沿 X、高沿 Y。螺纹孔只标公称直径和螺距，THREAD_NOMINAL 图层不能用作底钻尺寸。有螺纹时不估算净体积。线性公差由用户指定，示例值仅供演示。
+所有 XY 为中心坐标。深度从顶面向下量，省略孔深表示贯通。矩形槽默认直角，宽沿 X、高沿 Y。螺纹孔只标公称直径和螺距，THREAD_NOMINAL 图层不能用作底钻尺寸。有螺纹时不估算净体积。线性公差由用户指定，示例值仅供演示。
 
 Use up to 12 features and three decimal places in mm. Blind holes have flat bottoms. Counterbores have flat shoulders. Countersinks use outer diameter and axial depth. DXF layer suffixes such as BLIND_Z12 encode depth from the top. Nominal metric threads are callouts only. Threaded plates return null volume. Optional linear tolerance is a drawing note and does not affect nominal overlap checks. The tool rejects tangent or overlapping footprints. Review tolerances, tooling, corner radii and thread details separately before machining.
 
@@ -210,9 +210,24 @@ Use up to 12 features and three decimal places in mm. Blind holes have flat bott
  "holes":[{"x":15,"y":15,"diameter":8},{"x":50,"y":40,"diameter":30,"depth":6}]}
 ```
 
-Use `paths.stl` and `paths.3mf` for the same closed mesh in mm. Circular sections use 128 segments. Compare `mesh_volume_mm3` with the ideal `net_volume_mm3` to see the tessellation difference. Rectangular pockets have square corners. The drawing tolerance does not resize the mesh.
+Use `paths.stl` and `paths.3mf` for the same closed mesh in mm. Circular sections use 128 segments. Compare `mesh_volume_mm3` with the ideal `net_volume_mm3` to see the tessellation difference. Pockets default to square corners. The drawing tolerance does not resize the mesh.
 
 带螺纹标注的图纸需要显式设置 `"nominal_thread_preview":true` 才能导出模型。预览用公称直径光孔表示螺纹，不能据此确定攻丝底孔。Thread previews use smooth nominal bores, carry `nominal-preview` in the model filenames and leave analytic net volume unset. They omit thread geometry and tap drill sizing.
+
+##### 圆角型腔、腰形槽与 STEP · Rounded pockets, slots and STEP
+
+可选安装 `.venv/bin/python -m pip install -r tools/requirements-step.txt` 后重启 MCP。下面的底板带 R4 型腔和一条横向腰形槽。长宽均为外包尺寸，槽深从顶面向下量。
+
+```json
+{"width":100,"depth":80,"thickness":20,"holes":[],
+ "pockets":[{"x":30,"y":20,"width":40,"height":16,"depth":5,"radius":8},
+            {"x":30,"y":55,"width":40,"height":24,"depth":8,"radius":4}],
+ "include_step":true,"include_models":true}
+```
+
+Set `radius` from zero to half the shorter side. The upper limit gives a horizontal or vertical slot, or a circle for equal sides. DXF profiles use circular arcs. The CSV adds `radius_mm` when a radius is nonzero. Features remain axis-aligned with flat floors.
+
+Install the optional STEP requirements above and restart MCP. `include_step` returns `paths.step` independently of STL and 3MF. CadQuery builds the solid from dimensions and reopens it to verify validity and volume. Threaded holes still require explicit nominal previews. STEP export applies to plate drawings only.
 
 #### 3MF 交换 · 3D printing via MCP
 
