@@ -4,7 +4,7 @@ import csv
 import io
 import math
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 
 from matplotlib.figure import Figure
 from matplotlib.patches import Circle, Rectangle
@@ -18,38 +18,130 @@ class Hole(BaseModel):
     x: Length
     y: Length
     diameter: Length
+    depth: Length | None = None
+    recess: Literal["counterbore", "countersink"] | None = None
+    outer: Length | None = None
+    recess_depth: Length | None = None
+    thread_pitch: Length | None = None
+
+    def size(self):
+        d = self.outer or self.diameter
+        return d, d
+
+    def kind(self):
+        if self.thread_pitch:
+            return "THREAD"
+        if self.recess:
+            return "CBORE" if self.recess == "counterbore" else "CSINK"
+        return "BLIND" if self.depth else "THRU"
+
+    def callout(self):
+        spec = "D"+number(self.diameter)
+        if self.thread_pitch:
+            spec = "M"+number(self.diameter)+" x "+number(self.thread_pitch)
+        spec += " / "+("Z"+number(self.depth) if self.depth else "THRU")
+        if self.recess:
+            spec += f"   {self.kind()} D{number(self.outer)} Z{number(self.recess_depth)}"
+        return spec
+
+    def volume(self, thickness):
+        r = self.diameter/2
+        result = math.pi*r*r*(self.depth or thickness)
+        if self.recess:
+            R = self.outer/2
+            extra = R*R-r*r if self.recess == "counterbore" else (R-r)*(R+2*r)/3
+            result += math.pi*extra*self.recess_depth
+        return result
 
 
-def validate(width, depth, thickness, holes):
-    # Compare in integer micrometers so even decimal tangencies are rejected.
+class Pocket(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    x: Length
+    y: Length
+    width: Length
+    height: Length
+    depth: Length
+
+    def size(self):
+        return self.width, self.height
+
+    def kind(self):
+        return "POCKET"
+
+    def callout(self):
+        return f"RECT {number(self.width)} x {number(self.height)} / Z{number(self.depth)}"
+
+    def volume(self, thickness):
+        return self.width*self.height*self.depth
+
+
+def validate(width, depth, thickness, features, tolerance):
     def um(value):
         n = round(value*1000)
         if n/1000 != value:
             raise ValueError("Use at most three decimal places in mm")
         return n
 
+    if len(features) > 12:
+        raise ValueError("Use up to 12 features per sheet")
     w, d, _ = map(um, (width, depth, thickness))
+    if tolerance is not None:
+        um(tolerance)
     previous = []
-    for i, h in enumerate(holes, 1):
-        x, y, dia = map(um, (h.x, h.y, h.diameter))
-        if 2*min(x, y, w-x, d-y) <= dia:
+    for i,h in enumerate(features,1):
+        for value in h.model_dump(exclude_none=True).values():
+            if isinstance(value, float):
+                um(value)
+        if h.depth and h.depth >= thickness:
+            raise ValueError("Blind depth must be below thickness. Omit depth for through holes")
+        if isinstance(h, Hole):
+            if h.recess:
+                if (not h.outer or h.outer <= h.diameter or not h.recess_depth
+                        or h.recess_depth >= (h.depth or thickness) or h.thread_pitch):
+                    raise ValueError("Specify a larger outer diameter and a shallower recess on a plain hole")
+            elif h.outer or h.recess_depth:
+                raise ValueError("Choose counterbore or countersink")
+            if h.thread_pitch and h.thread_pitch >= h.diameter:
+                raise ValueError("Pitch must be smaller than nominal thread diameter")
+        # Rounded rectangles with zero radius for pockets and zero core for circles.
+        x,y = 2*um(h.x), 2*um(h.y)
+        a,b = map(um,h.size())
+        if min(x-a,2*w-x-a,y-b,2*d-y-b) <= 0:
             raise ValueError(f"H{i} touches or crosses the plate boundary")
-        for j, (a, b, size) in enumerate(previous, 1):
-            if 4*((x-a)**2+(y-b)**2) <= (dia+size)**2:
+        r = a if isinstance(h,Hole) else 0
+        a,b = a-r,b-r
+        for j,(u,v,c,e,s) in enumerate(previous,1):
+            dx,dy = max(0,abs(x-u)-a-c),max(0,abs(y-v)-b-e)
+            if dx*dx+dy*dy <= (r+s)**2:
                 raise ValueError(f"H{i} touches or overlaps H{j}")
-        previous.append((x, y, dia))
+        previous.append((x,y,a,b,r))
 
 
-def profile(width, depth, holes):
+def outline(space,x,y,w,d,layer):
+    space.add_lwpolyline([(x,y),(x+w,y),(x+w,y+d),(x,y+d)],close=True,
+                         dxfattribs={"layer":layer})
+
+
+def profile(width, depth, features):
     import ezdxf
     doc = ezdxf.new("R2010", units=ezdxf.units.MM)
-    doc.layers.add("OUTLINE")
-    doc.layers.add("HOLES")
     space = doc.modelspace()
-    space.add_lwpolyline([(0,0), (width,0), (width,depth), (0,depth)],
-                         close=True, dxfattribs={"layer":"OUTLINE"})
-    for h in holes:
-        space.add_circle((h.x, h.y), h.diameter/2, dxfattribs={"layer":"HOLES"})
+
+    def layer(name, z=None):
+        key = name if z is None else name+"_Z"+number(z)
+        if key not in doc.layers:
+            doc.layers.add(key)
+        return key
+
+    outline(space,0,0,width,depth,layer("OUTLINE"))
+    for h in features:
+        if isinstance(h,Pocket):
+            outline(space,h.x-h.width/2,h.y-h.height/2,h.width,h.height,layer("POCKET",h.depth))
+            continue
+        name = "THREAD_NOMINAL" if h.thread_pitch else ("BLIND" if h.depth else "HOLES")
+        space.add_circle((h.x,h.y),h.diameter/2,dxfattribs={"layer":layer(name,h.depth)})
+        if h.recess:
+            space.add_circle((h.x,h.y),h.outer/2,dxfattribs={"layer":layer(h.kind(),h.recess_depth)})
     stream = io.StringIO()
     doc.write(stream)
     return stream.getvalue().encode("utf-8")
@@ -59,7 +151,7 @@ def number(x):
     return f"{x:.3f}".rstrip("0").rstrip(".")
 
 
-def sheet(width, depth, thickness, holes):
+def sheet(width, depth, thickness, holes, tolerance):
     fig = Figure(figsize=(420/25.4, 297/25.4))
     ax = fig.add_axes([0,0,1,1], xlim=(0,420), ylim=(0,297))
     ax.set_axis_off()
@@ -106,30 +198,50 @@ def sheet(width, depth, thickness, holes):
         line(x-11,v,x,v)
     dimension((x-9,y),(x-9,y+t),thickness,True)
     label(x,top-7,"O   (0, 0)",9,blue)
-    label(295,249,"THROUGH HOLES",12,weight="bold")
+    label(295,249,"TOP FEATURES",12,weight="bold")
     label(295,238,"From O at lower left     /     +X right, +Y up",9,gray)
-    columns = (296,341,372,403)
-    for col, title in zip(columns, ("ID","X","Y","DIA")):
+    columns = (296,348,403)
+    for col, title in zip(columns, ("ID","CENTER X","CENTER Y")):
         label(col,224,title,10,blue,"left" if col==296 else "right")
     line(295,218,404,218)
     labels = []
-    circles = [(x+h.x*scale, top+h.y*scale, h.diameter*scale/2) for h in holes]
+    circles = [(x+h.x*scale,top+h.y*scale,max(h.size())*scale/2) for h in holes]
     for i,h in enumerate(holes,1):
-        u,v,r = x+h.x*scale, top+h.y*scale, h.diameter*scale/2
-        ax.add_patch(Circle((u,v),r,fill=False,edgecolor=ink,linewidth=1))
-        line(u-r-1,v,u+r+1,v,blue)
-        line(u,v-r-1,u,v+r+1,blue)
-        for sign in (-1,1):
-            a, b = u+sign*r, side+h.y*scale+sign*r
-            line(a,y,a,y+t,gray,"--")
-            line(b,y,b,y+t,gray,"--")
+        u,v,r = circles[i-1]
+        rx,ry = (n*scale/2 for n in h.size())
+        rect = isinstance(h,Pocket)
+        bore = rx if rect else h.diameter*scale/2
+        if rect:
+            box(u-rx,v-ry,2*rx,2*ry)
+        else:
+            ax.add_patch(Circle((u,v),bore,fill=False,edgecolor=ink,linewidth=1))
+            if h.recess:
+                ax.add_patch(Circle((u,v),rx,fill=False,edgecolor=ink,linewidth=1))
+        line(u-rx-1,v,u+rx+1,v,blue)
+        line(u,v-ry-1,u,v+ry+1,blue)
+        roof = y+t
+        floor = roof-(h.depth or thickness)*scale
+        for center,half in ((u,rx),(side+h.y*scale,ry)):
+            inner = half if rect else bore
+            shoulder = roof if rect or not h.recess else roof-h.recess_depth*scale
+            for sign in (-1,1):
+                a,b = center+sign*inner,center+sign*half
+                line(a,floor,a,shoulder,gray,"--")
+                if shoulder < roof:
+                    if h.recess == "counterbore":
+                        line(a,shoulder,b,shoulder,gray,"--")
+                        line(b,shoulder,b,roof,gray,"--")
+                    else:
+                        line(a,shoulder,b,roof,gray,"--")
+            if h.depth:
+                line(center-inner,floor,center+inner,floor,gray,"--")
         # Prefer a clear quadrant. Keep the coordinate table authoritative
         # when a dense pattern leaves no room for a readable identifier.
         for sx,sy in ((1,1),(-1,1),(1,-1),(-1,-1)):
-            lx,ly = u+sx*(r+5),v+sy*(r+3)
+            lx,ly = u+sx*(rx+5),v+sy*(ry+3)
             if not (x+4 < lx < x+w-4 and top+2 < ly < top+d-2):
                 continue
-            if any(math.hypot(lx-a,ly-b) < radius+4 for a,b,radius in circles):
+            if any(math.hypot(lx-a,ly-b) < radius+4 for j,(a,b,radius) in enumerate(circles,1) if j != i):
                 continue
             if any(abs(lx-a)<8 and abs(ly-b)<4 for a,b in labels):
                 continue
@@ -138,8 +250,12 @@ def sheet(width, depth, thickness, holes):
             break
         row = 222-i*12
         label(296,row,f"H{i}")
-        for col,value in zip(columns[1:],(h.x,h.y,h.diameter)):
+        label(307,row-5,h.callout(),8,blue)
+        for col,value in zip(columns[1:],(h.x,h.y)):
             label(col,row,number(value),10,ink,"right")
+    label(295,69,"Z = depth from top    /    D = diameter",9,gray)
+    if tolerance:
+        label(224,21,"Linear only  ±"+number(tolerance)+" mm",10,blue)
     label(295,57,"PLATE SIZE    /    X x Y x Z",9,gray)
     label(295,45," x ".join(map(number,(width,depth,thickness))),12,weight="bold")
     label(17,21,"Use stated dimensions and hole coordinates. Do not scale this sheet.",11)
@@ -154,18 +270,28 @@ def register(server, write_output):
     def sculta_plate_drawing(
         width: Length, depth: Length, thickness: Length,
         holes: Annotated[list[Hole], Field(max_length=12)],
+        pockets: Annotated[list[Pocket], Field(max_length=12)] | None = None,
+        linear_tolerance: Length | None = None,
     ) -> dict[str, object]:
         """Create an A3 review PDF, 1:1 top profile DXF and CSV for a rectangular plate.
-        All sizes in mm with up to three decimals. Through holes measured from lower left.
-        X right, Y up. Use [] for a blank plate. No tolerances or toolpaths."""
-        validate(width, depth, thickness, holes)
+        Centers in mm from lower left. Z depth from top. Omit depth for through holes.
+        Use outer and recess_depth for recesses. Thread pitch is a nominal callout only.
+        Optional linear_tolerance is a symmetric drawing note. No tooling instructions."""
+        features = holes+(pockets or [])
+        validate(width,depth,thickness,features,linear_tolerance)
         stream = io.StringIO()
         table = csv.writer(stream)
-        table.writerow(["id","x_mm","y_mm","diameter_mm","depth_mm","type"])
-        for i,h in enumerate(holes,1):
-            table.writerow([f"H{i}",h.x,h.y,h.diameter,thickness,"THRU"])
-        outputs = {"pdf":sheet(width, depth, thickness, holes),
-                   "dxf":profile(width, depth, holes), "csv":stream.getvalue().encode()}
+        extended = bool(pockets or linear_tolerance or any(h.kind() != "THRU" for h in holes))
+        extra = ["outer_mm","recess_depth_mm","pitch_mm","width_mm","height_mm",
+                 "linear_tolerance_mm"] if extended else []
+        table.writerow(["id","x_mm","y_mm","diameter_mm","depth_mm","type",*extra])
+        for i,h in enumerate(features,1):
+            attrs = h.model_dump()
+            values = [attrs.get(k) for k in ("outer","recess_depth","thread_pitch","width","height")]
+            table.writerow([f"H{i}",h.x,h.y,attrs.get("diameter"),h.depth or thickness,h.kind(),
+                            *([*values,linear_tolerance] if extended else [])])
+        outputs = {"pdf":sheet(width,depth,thickness,features,linear_tolerance),
+                   "dxf":profile(width,depth,features), "csv":stream.getvalue().encode()}
         paths = {}
         try:
             for ext, data in outputs.items():
@@ -175,5 +301,6 @@ def register(server, write_output):
                 Path(path).unlink(missing_ok=True)
             raise
         return dict(paths=paths, unit="mm", dimensions_xyz=[width,depth,thickness],
-                    hole_count=len(holes), net_volume_mm3=thickness*(
-                        width*depth-math.pi*sum((h.diameter/2)**2 for h in holes)))
+                    hole_count=len(holes), pocket_count=len(pockets or []),
+                    net_volume_mm3=None if any(h.thread_pitch for h in holes) else
+                    width*depth*thickness-sum(h.volume(thickness) for h in features))

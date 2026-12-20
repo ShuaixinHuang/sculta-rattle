@@ -572,6 +572,30 @@ async def exercise(folder):
                     dict(x=10,y=10,diameter=3),dict(x=70.0001,y=20,diameter=2)]:
             assert (await client.call_tool("sculta_plate_drawing", plate_args | dict(holes=pattern+[bad]))).isError
         assert set(folder.iterdir()) == before
+        assert len(records[0]) == 6
+        mixed = {"width":160,"depth":100,"thickness":20,"holes":[{"x":15,"y":15,"diameter":8,"thread_pitch":1.25},{"x":145,"y":15,"diameter":8,"depth":12},{"x":15,"y":85,"diameter":8,"recess":"counterbore","outer":16,"recess_depth":5},{"x":145,"y":85,"diameter":8,"recess":"countersink","outer":16,"recess_depth":4},{"x":80,"y":65,"diameter":36,"depth":8}],"pockets":[{"x":80,"y":24,"width":76,"height":16,"depth":6}],"linear_tolerance":0.1}
+        review = (await invoke("plate_drawing", **mixed)).structuredContent
+        assert review["net_volume_mm3"] is None and review["pocket_count"] == 1
+        drawing_doc = ezdxf.readfile(review["paths"]["dxf"])
+        assert not drawing_doc.audit().errors
+        assert [e.dxf.layer for e in drawing_doc.modelspace()] == [
+            "OUTLINE","THREAD_NOMINAL","BLIND_Z12","HOLES","CBORE_Z5",
+            "HOLES","CSINK_Z4","BLIND_Z8","POCKET_Z6"]
+        with open(review["paths"]["csv"], newline="") as stream:
+            rows = list(csv.DictReader(stream))
+        assert rows[0]["pitch_mm"] == "1.25" and float(rows[3]["recess_depth_mm"]) == 4
+        assert float(rows[-1]["width_mm"]) == 76 and float(rows[-1]["linear_tolerance_mm"]) == .1
+        del mixed["holes"][0]
+        plain = (await invoke("plate_drawing", **mixed)).structuredContent
+        removed = math.pi*(16*12+16*40+48*5+4*(64+32-32)/3+324*8)+76*16*6
+        assert math.isclose(plain["net_volume_mm3"], 160*100*20-removed)
+        before = set(folder.iterdir())
+        for bad in [dict(x=80,y=24,diameter=2), dict(x=38,y=24,diameter=8),
+                    dict(x=20,y=20,diameter=8,depth=20),
+                    dict(x=20,y=20,diameter=8,recess="counterbore",outer=6,recess_depth=3)]:
+            args = mixed | dict(holes=mixed["holes"]+[bad])
+            assert (await client.call_tool("sculta_plate_drawing", args)).isError
+        assert set(folder.iterdir()) == before
         print("Mechanical parts, flange contours and planetary assembly passed")
 
 
