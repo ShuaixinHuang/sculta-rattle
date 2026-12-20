@@ -10,9 +10,14 @@ from zipfile import ZipFile
 from playwright.sync_api import sync_playwright
 
 with TemporaryDirectory() as tmp, sync_playwright() as pw:
-    with ZipFile(sys.argv[1] if len(sys.argv)>1 else 'build/Sculta-Studio.zip') as archive:
-        assert archive.testzip() is None
-        archive.extractall(tmp)
+    source = Path(sys.argv[1] if len(sys.argv)>1 else 'build/Sculta-Studio.zip')
+    if source.is_dir():
+        tmp = source.resolve()
+        assert (tmp/'large.html').is_file()
+    else:
+        with ZipFile(source) as archive:
+            assert archive.testzip() is None
+            archive.extractall(tmp)
     browser = pw.chromium.launch()
     page = browser.new_page(offline=True)
     errors = []
@@ -46,7 +51,7 @@ with TemporaryDirectory() as tmp, sync_playwright() as pw:
         data = event.value.path().read_bytes()
         assert event.value.suggested_filename == name+'.obj'
         if name in ('box','frustum'):
-            assert data == Path('examples',name+'.obj').read_bytes(), name
+            assert data == Path('examples',name+'.obj').read_bytes().replace(b'\r\n',b'\n'), name
         else:
             assert b'mtl' not in data and data.count(b'\nf ') > 1000
         with page.expect_download() as event:

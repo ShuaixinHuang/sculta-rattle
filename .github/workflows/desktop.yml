@@ -3,7 +3,7 @@ on:
   pull_request:
   push:
     branches: [main]
-    paths: ['tools/desktop.py', '.github/workflows/desktop.yml']
+    paths: ['src/main.rt', 'downloads/Sculta-Studio.zip', 'tools/desktop.py', '.github/workflows/desktop.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -21,7 +21,9 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: python tools/desktop.py
+      - run: python -m pip install playwright==1.51.0
+      - run: python -m playwright install chromium
+      - run: python tools/desktop.py --test-studio
       - uses: actions/upload-artifact@v4
         with:
           name: desktop-${{ matrix.os }}
@@ -47,6 +49,7 @@ jobs:
           test -f Sculta-Linux-x64.zip
           test -f Sculta-macOS-arm64.zip
           sha256sum Sculta-*.zip > SHA256SUMS.txt
+          sha256sum -c SHA256SUMS.txt
           gh release create "desktop-$GITHUB_RUN_NUMBER" Sculta-*.zip SHA256SUMS.txt \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --title "Sculta Desktop $GITHUB_RUN_NUMBER" \

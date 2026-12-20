@@ -51,10 +51,28 @@ def main():
         with zipfile.ZipFile(archive) as z:
             if z.testzip() is not None:
                 raise ValueError("Archive verification failed")
-            z.extractall(Path(tmp)/"verify")
-        binary = Path(tmp)/"verify"/name/exe.name
-        binary.chmod(0o755)
-        obj = subprocess.check_output([str(binary),"box","40","24","12"])
+            if os.name != "nt" and not (z.getinfo(f"{name}/{exe.name}").external_attr >> 16) & 0o100:
+                raise ValueError("Missing executable permission in ZIP")
+        # Exercise the user's extractor without repairing permissions after extraction.
+        target_dir = Path(tmp) / "安装 测试"
+        target_dir.mkdir()
+        if os.name == "nt":
+            subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
+                            "$ErrorActionPreference='Stop'; Expand-Archive -LiteralPath $env:SCULTA_ZIP -DestinationPath $env:SCULTA_DIR"],
+                           env=dict(os.environ, SCULTA_ZIP=str(archive), SCULTA_DIR=str(target_dir)),
+                           check=True)
+        elif system == "Darwin":
+            subprocess.run(["ditto", "-x", "-k", archive, target_dir], check=True)
+        else:
+            subprocess.run(["unzip", "-q", archive, "-d", target_dir], check=True)
+        installed = target_dir / name
+        binary = installed / exe.name
+        if not os.access(binary, os.X_OK):
+            raise ValueError("Packaged executable cannot run after extraction")
+        if "--test-studio" in sys.argv:
+            subprocess.run([sys.executable, "tests/studio.py", installed / "Studio"],
+                           cwd=ROOT, check=True)
+        obj = subprocess.check_output([str(binary),"box","40","24","12"], cwd=installed, timeout=15)
         if not any(line.startswith(b"f ") for line in obj.splitlines()):
             raise ValueError("No OBJ faces in packaged CLI output")
         digest = hashlib.sha256(archive.read_bytes()).hexdigest()
