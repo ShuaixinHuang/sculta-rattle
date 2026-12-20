@@ -1,0 +1,53 @@
+name: Desktop packages
+on:
+  pull_request:
+  push:
+    branches: [main]
+    paths: ['tools/desktop.py', '.github/workflows/desktop.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-22.04, macos-15]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python tools/desktop.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-${{ matrix.os }}
+          path: dist/*.zip
+          if-no-files-found: error
+  release:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: desktop-*
+          merge-multiple: true
+      - name: Publish verified archives
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          test -f Sculta-Windows-x64.zip
+          test -f Sculta-Linux-x64.zip
+          test -f Sculta-macOS-arm64.zip
+          sha256sum Sculta-*.zip > SHA256SUMS.txt
+          gh release create "desktop-$GITHUB_RUN_NUMBER" Sculta-*.zip SHA256SUMS.txt \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "Sculta Desktop $GITHUB_RUN_NUMBER" \
+            --notes "Extract the ZIP and open START.txt. Includes offline Studio and the Rust compatibility CLI. Windows x64, Linux x64 and Apple Silicon. Unsigned binaries."
