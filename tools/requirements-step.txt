@@ -1,0 +1,2 @@
+-r requirements-mcp.txt
+cadquery>=2.7,<2.8

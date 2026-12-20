@@ -61,18 +61,37 @@ class Pocket(BaseModel):
     width: Length
     height: Length
     depth: Length
+    radius: Annotated[float, Field(ge=0, le=5000, allow_inf_nan=False)] = 0.
 
     def size(self):
         return self.width, self.height
 
     def kind(self):
-        return "POCKET"
+        return "SLOT" if 2*self.radius == min(self.size()) and self.width != self.height else "POCKET"
+
+    def boundary(self, steps=32):
+        """Emit local XY and DXF bulge. One step gives exact quarter arcs."""
+        r = self.radius
+        a,b = self.width/2-r,self.height/2-r
+        if not r:
+            return [(-a,-b,0),(a,-b,0),(a,b,0),(-a,b,0)]
+        points = []
+        for i,(cx,cy) in enumerate(((a,-b),(a,b),(-a,b),(-a,-b))):
+            for j in range(steps+1):
+                # Adjacent arcs share an endpoint when a straight side disappears.
+                if j == steps and (b if i%2==0 else a) == 0:
+                    continue
+                angle = (i-1+j/steps)*math.pi/2
+                points.append((cx+r*math.cos(angle),cy+r*math.sin(angle),
+                               math.tan(math.pi/(8*steps)) if j<steps else 0.))
+        return points
 
     def callout(self):
-        return f"RECT {number(self.width)} x {number(self.height)} / Z{number(self.depth)}"
+        radius = " R"+number(self.radius) if self.radius else ""
+        return f"{self.kind()} {number(self.width)} x {number(self.height)}{radius} / Z{number(self.depth)}"
 
     def volume(self, thickness):
-        return self.width*self.height*self.depth
+        return (self.width*self.height-(4-math.pi)*self.radius**2)*self.depth
 
 
 def validate(width, depth, thickness, features, tolerance):
@@ -108,7 +127,9 @@ def validate(width, depth, thickness, features, tolerance):
         a,b = map(um,h.size())
         if min(x-a,2*w-x-a,y-b,2*d-y-b) <= 0:
             raise ValueError(f"H{i} touches or crosses the plate boundary")
-        r = a if isinstance(h,Hole) else 0
+        r = a if isinstance(h,Hole) else 2*um(h.radius)
+        if r > min(a,b):
+            raise ValueError("Pocket radius exceeds half the shorter side")
         a,b = a-r,b-r
         for j,(u,v,c,e,s) in enumerate(previous,1):
             dx,dy = max(0,abs(x-u)-a-c),max(0,abs(y-v)-b-e)
@@ -136,7 +157,8 @@ def profile(width, depth, features):
     outline(space,0,0,width,depth,layer("OUTLINE"))
     for h in features:
         if isinstance(h,Pocket):
-            outline(space,h.x-h.width/2,h.y-h.height/2,h.width,h.height,layer("POCKET",h.depth))
+            points = [(h.x+x,h.y+y,b) for x,y,b in h.boundary(1)]
+            space.add_lwpolyline(points,format="xyb",close=True,dxfattribs={"layer":layer(h.kind(),h.depth)})
             continue
         name = "THREAD_NOMINAL" if h.thread_pitch else ("BLIND" if h.depth else "HOLES")
         space.add_circle((h.x,h.y),h.diameter/2,dxfattribs={"layer":layer(name,h.depth)})
@@ -212,7 +234,8 @@ def sheet(width, depth, thickness, holes, tolerance):
         rect = isinstance(h,Pocket)
         bore = rx if rect else h.diameter*scale/2
         if rect:
-            box(u-rx,v-ry,2*rx,2*ry)
+            ax.fill([u+a*scale for a,b,_ in h.boundary()], [v+b*scale for a,b,_ in h.boundary()],
+                    facecolor="none",edgecolor=ink,linewidth=1.2)
         else:
             ax.add_patch(Circle((u,v),bore,fill=False,edgecolor=ink,linewidth=1))
             if h.recess:
@@ -277,9 +300,10 @@ def plate_solid(width, depth, thickness, features):
     for h in features:
         bottom = thickness-(h.depth or thickness)
         if isinstance(h, Pocket):
-            cut = md.Manifold.cube((h.width, h.height, h.depth))
-            solid = solid - cut.translate((h.x-h.width/2, h.y-h.height/2, bottom))
-            expected -= h.volume(thickness)
+            contour = [(a,b) for a,b,_ in h.boundary()]
+            cut = md.CrossSection([contour]).extrude(h.depth)
+            solid = solid - cut.translate((h.x,h.y,bottom))
+            expected -= h.volume(thickness)-math.pi*(1-factor)*h.radius**2*h.depth
         else:
             # Revolve one connected section so the shoulder and bore share a ring.
             r = h.diameter/2
@@ -299,6 +323,47 @@ def plate_solid(width, depth, thickness, features):
     return solid
 
 
+def step_bytes(width, depth, thickness, features):
+    """Build analytic surfaces directly from dimensions and verify the STEP round trip."""
+    from tempfile import TemporaryDirectory
+    try:
+        import cadquery as cq
+    except ImportError as exc:
+        raise ValueError("Install tools/requirements-step.txt and restart MCP for STEP export") from exc
+
+    part = cq.Workplane("XY").box(width, depth, thickness, centered=False)
+    for h in features:
+        z = thickness-(h.depth or thickness)
+        wp = cq.Workplane("XY", origin=(h.x,h.y,z))
+        if isinstance(h, Pocket):
+            if h.kind() == "SLOT":
+                tool = wp.slot2D(max(h.size()),min(h.size()),0 if h.width>h.height else 90).extrude(h.depth)
+            else:
+                tool = wp.rect(h.width,h.height).extrude(h.depth)
+                if h.radius:
+                    tool = tool.edges("|Z").fillet(h.radius)
+        else:
+            tool = wp.circle(h.diameter/2).extrude(h.depth or thickness)
+            if h.recess:
+                start = (h.x,h.y,thickness-h.recess_depth)
+                if h.recess == "counterbore":
+                    extra = cq.Solid.makeCylinder(h.outer/2,h.recess_depth,start)
+                else:
+                    extra = cq.Solid.makeCone(h.diameter/2,h.outer/2,h.recess_depth,start)
+                tool = tool.union(extra)
+        part = part.cut(tool)
+
+    expected = width*depth*thickness-sum(h.volume(thickness) for h in features)
+    with TemporaryDirectory() as folder:
+        path = Path(folder)/"plate.step"
+        cq.exporters.export(part, str(path))
+        solids = cq.importers.importStep(str(path)).solids().vals()
+        if (len(solids) != 1 or not solids[0].isValid() or
+                not math.isclose(solids[0].Volume(), expected, rel_tol=1e-7, abs_tol=1e-8)):
+            raise ValueError("STEP round-trip solid or volume check failed")
+        return path.read_bytes()
+
+
 def register(server, write_output, encode_plate):
     @server.tool()
     def sculta_plate_drawing(
@@ -306,32 +371,39 @@ def register(server, write_output, encode_plate):
         holes: Annotated[list[Hole], Field(max_length=12)],
         pockets: Annotated[list[Pocket], Field(max_length=12)] | None = None,
         linear_tolerance: Length | None = None,
+        include_step: bool = False,
         include_models: bool = False, nominal_thread_preview: bool = False,
     ) -> dict[str, object]:
         """Create an A3 review PDF, 1:1 top profile DXF and CSV for a rectangular plate.
         Centers in mm from lower left. Z depth from top. Omit depth for through holes.
         Use outer and recess_depth for recesses. Thread pitch is a nominal callout only.
-        Set include_models for STL and 3MF. Threaded drawings require explicit
+        Set include_step for STEP and include_models for STL and 3MF. Pocket radius rounds XY corners. Threaded drawings require explicit
         nominal_thread_preview for smooth nominal holes. No tooling instructions."""
         features = holes+(pockets or [])
         validate(width,depth,thickness,features,linear_tolerance)
         threaded = any(h.thread_pitch for h in holes)
-        if include_models and threaded and not nominal_thread_preview:
+        if (include_models or include_step) and threaded and not nominal_thread_preview:
             raise ValueError("Threads need nominal_thread_preview=true for a smooth nominal bore, not a tap drill")
         models, mesh_volume = {}, None
         if include_models:
             models, mesh_volume = encode_plate(plate_solid(width,depth,thickness,features))
+        if include_step:
+            models["step"] = step_bytes(width,depth,thickness,features)
         stream = io.StringIO()
         table = csv.writer(stream)
         extended = bool(pockets or linear_tolerance or any(h.kind() != "THRU" for h in holes))
         extra = ["outer_mm","recess_depth_mm","pitch_mm","width_mm","height_mm",
                  "linear_tolerance_mm"] if extended else []
+        rounded = any(h.radius for h in pockets or [])
+        if rounded:
+            extra.append("radius_mm")
         table.writerow(["id","x_mm","y_mm","diameter_mm","depth_mm","type",*extra])
         for i,h in enumerate(features,1):
             attrs = h.model_dump()
             values = [attrs.get(k) for k in ("outer","recess_depth","thread_pitch","width","height")]
             table.writerow([f"H{i}",h.x,h.y,attrs.get("diameter"),h.depth or thickness,h.kind(),
-                            *([*values,linear_tolerance] if extended else [])])
+                            *([*values,linear_tolerance] if extended else []),
+                            *([attrs.get("radius")] if rounded else [])])
         outputs = {"pdf":sheet(width,depth,thickness,features,linear_tolerance),
                    "dxf":profile(width,depth,features), "csv":stream.getvalue().encode(), **models}
         paths = {}
@@ -345,6 +417,6 @@ def register(server, write_output, encode_plate):
             raise
         return dict(paths=paths, unit="mm", dimensions_xyz=[width,depth,thickness],
                     hole_count=len(holes), pocket_count=len(pockets or []),
-                    mesh_volume_mm3=mesh_volume, nominal_thread_preview=include_models and threaded,
+                    mesh_volume_mm3=mesh_volume, nominal_thread_preview=(include_models or include_step) and threaded,
                     net_volume_mm3=None if threaded else
                     width*depth*thickness-sum(h.volume(thickness) for h in features))
