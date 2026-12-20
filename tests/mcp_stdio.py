@@ -585,8 +585,28 @@ async def exercise(folder):
             rows = list(csv.DictReader(stream))
         assert rows[0]["pitch_mm"] == "1.25" and float(rows[3]["recess_depth_mm"]) == 4
         assert float(rows[-1]["width_mm"]) == 76 and float(rows[-1]["linear_tolerance_mm"]) == .1
+        assert set(review["paths"]) == {"pdf","dxf","csv"}
+        before = set(folder.iterdir())
+        assert (await client.call_tool("sculta_plate_drawing", mixed | dict(include_models=True))).isError
+        assert set(folder.iterdir()) == before
+        preview = (await invoke("plate_drawing", **mixed, include_models=True,
+                                nominal_thread_preview=True)).structuredContent
+        assert preview["nominal_thread_preview"] and preview["net_volume_mm3"] is None
+        assert "nominal-preview" in Path(preview["paths"]["3mf"]).name
         del mixed["holes"][0]
-        plain = (await invoke("plate_drawing", **mixed)).structuredContent
+        plain = (await invoke("plate_drawing", **mixed, include_models=True)).structuredContent
+        assert set(plain["paths"]) == {"pdf","dxf","csv","stl","3mf"}
+        exported = (await invoke("3mf", filename=Path(plain["paths"]["3mf"]).name,
+                                 format="obj")).structuredContent
+        for model in (plain["paths"]["stl"],exported["path"]):
+            report = await inspect(Path(model).name, expected_xyz=[160,100,20])
+            assert report["solid_check_passed"] and report["dimensions_match"]
+            assert math.isclose(report["volume"],plain["mesh_volume_mm3"],rel_tol=1e-7)
+        assert math.isclose(plain["mesh_volume_mm3"],plain["net_volume_mm3"],rel_tol=0.0001)
+        # Below every blind floor only the two through bores remain.
+        bottom = (await invoke("section",filename=Path(plain["paths"]["stl"]).name,
+                               axis="z",offset=2)).structuredContent
+        assert math.isclose(bottom["area"],160*100-128*16*math.sin(math.tau/128),abs_tol=.01)
         removed = math.pi*(16*12+16*40+48*5+4*(64+32-32)/3+324*8)+76*16*6
         assert math.isclose(plain["net_volume_mm3"], 160*100*20-removed)
         before = set(folder.iterdir())

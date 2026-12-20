@@ -917,10 +917,23 @@ def export_component(name, fmt, solid, **metadata):
     return {**saved.model_dump(include=set(ModelResult.model_fields) | {"volume"}), **metadata}
 
 
+def encode_plate(solid):
+    """Use the same float32-representable geometry in both exchange files."""
+    check_solid(solid)
+    mesh = solid.to_mesh64()
+    points = stl_points(mesh.vert_properties[:, :3])
+    faces = np.asarray(mesh.tri_verts, dtype=np.int64)
+    checked = validate_mesh(points, faces)
+    if not math.isclose(checked.volume(), solid.volume(), rel_tol=1e-5):
+        raise ValueError("Plate volume changed at STL precision")
+    return {"stl":binary_stl(points.tolist(), faces.tolist(), len(faces), checked=True),
+            "3mf":three_mf.package(points, faces)}, checked.volume()
+
+
 planetary_motion.register(server, write_output)
 slider_crank.register(server, write_output)
 four_bar.register(server, write_output)
-plate_drawing.register(server, write_output)
+plate_drawing.register(server, write_output, encode_plate)
 radial_cam.register(server, write_output, export_component)
 
 
