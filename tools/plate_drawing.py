@@ -265,20 +265,62 @@ def sheet(width, depth, thickness, holes, tolerance):
     return data.getvalue()
 
 
-def register(server, write_output):
+def plate_solid(width, depth, thickness, features):
+    """Z=0 is the bottom. Every cut starts at the top face."""
+    import manifold3d as md
+
+    segments = 128
+    solid = md.Manifold.cube((width, depth, thickness))
+    expected = width*depth*thickness
+    # Area ratio for the inscribed regular polygon used by each circular cut.
+    factor = math.sin(math.tau/segments)/(math.tau/segments)
+    for h in features:
+        bottom = thickness-(h.depth or thickness)
+        if isinstance(h, Pocket):
+            cut = md.Manifold.cube((h.width, h.height, h.depth))
+            solid = solid - cut.translate((h.x-h.width/2, h.y-h.height/2, bottom))
+            expected -= h.volume(thickness)
+        else:
+            # Revolve one connected section so the shoulder and bore share a ring.
+            r = h.diameter/2
+            section = [(0., bottom), (r, bottom)]
+            if h.recess:
+                shoulder = thickness-h.recess_depth
+                section.append((r, shoulder))
+                if h.recess == "counterbore":
+                    section.append((h.outer/2, shoulder))
+                r = h.outer/2
+            section.extend([(r, thickness), (0., thickness)])
+            cut = md.CrossSection([section]).revolve(segments)
+            solid = solid - cut.translate((h.x, h.y, 0.))
+            expected -= factor*h.volume(thickness)
+    if not math.isclose(solid.volume(), expected, rel_tol=1e-6, abs_tol=1e-10):
+        raise ValueError("Plate mesh volume does not match the feature dimensions")
+    return solid
+
+
+def register(server, write_output, encode_plate):
     @server.tool()
     def sculta_plate_drawing(
         width: Length, depth: Length, thickness: Length,
         holes: Annotated[list[Hole], Field(max_length=12)],
         pockets: Annotated[list[Pocket], Field(max_length=12)] | None = None,
         linear_tolerance: Length | None = None,
+        include_models: bool = False, nominal_thread_preview: bool = False,
     ) -> dict[str, object]:
         """Create an A3 review PDF, 1:1 top profile DXF and CSV for a rectangular plate.
         Centers in mm from lower left. Z depth from top. Omit depth for through holes.
         Use outer and recess_depth for recesses. Thread pitch is a nominal callout only.
-        Optional linear_tolerance is a symmetric drawing note. No tooling instructions."""
+        Set include_models for STL and 3MF. Threaded drawings require explicit
+        nominal_thread_preview for smooth nominal holes. No tooling instructions."""
         features = holes+(pockets or [])
         validate(width,depth,thickness,features,linear_tolerance)
+        threaded = any(h.thread_pitch for h in holes)
+        if include_models and threaded and not nominal_thread_preview:
+            raise ValueError("Threads need nominal_thread_preview=true for a smooth nominal bore, not a tap drill")
+        models, mesh_volume = {}, None
+        if include_models:
+            models, mesh_volume = encode_plate(plate_solid(width,depth,thickness,features))
         stream = io.StringIO()
         table = csv.writer(stream)
         extended = bool(pockets or linear_tolerance or any(h.kind() != "THRU" for h in holes))
@@ -291,16 +333,18 @@ def register(server, write_output):
             table.writerow([f"H{i}",h.x,h.y,attrs.get("diameter"),h.depth or thickness,h.kind(),
                             *([*values,linear_tolerance] if extended else [])])
         outputs = {"pdf":sheet(width,depth,thickness,features,linear_tolerance),
-                   "dxf":profile(width,depth,features), "csv":stream.getvalue().encode()}
+                   "dxf":profile(width,depth,features), "csv":stream.getvalue().encode(), **models}
         paths = {}
         try:
             for ext, data in outputs.items():
-                paths[ext] = write_output("plate", ext, data)
+                prefix = "plate-nominal-preview" if threaded and ext in models else "plate"
+                paths[ext] = write_output(prefix, ext, data)
         except Exception:
             for path in paths.values():
                 Path(path).unlink(missing_ok=True)
             raise
         return dict(paths=paths, unit="mm", dimensions_xyz=[width,depth,thickness],
                     hole_count=len(holes), pocket_count=len(pockets or []),
-                    net_volume_mm3=None if any(h.thread_pitch for h in holes) else
+                    mesh_volume_mm3=mesh_volume, nominal_thread_preview=include_models and threaded,
+                    net_volume_mm3=None if threaded else
                     width*depth*thickness-sum(h.volume(thickness) for h in features))
