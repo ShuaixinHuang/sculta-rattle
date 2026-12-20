@@ -11,6 +11,7 @@ $(BIN): src/main.rt Makefile
 
 test: $(BIN)
 	bash tests/toolchain.sh
+	bash tests/resume-bootstrap.sh
 	python3 tests/geometry.py $(BIN)
 
 TOOLCHAIN := bash tools/rattle-toolchain.sh
