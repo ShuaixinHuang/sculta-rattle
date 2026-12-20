@@ -1,8 +1,8 @@
 <h1 align="center"><img src="showcase/identity.svg" width="100%" alt="Sculta Rattle · Rust → Rattle · OBJ"></h1>
 
 <p align="center">
-  <strong>Sculta 是基于 Rattle 的开源三维建模工具。</strong> 通过 MCP 让 AI 生成参数化零件、定位齿轮干涉、分析齿轮驱动的凸轮、活塞和四连杆运动并导出 CSV 和 MP4。通过 MCP 在 3MF 与 OBJ、STL 之间转换闭合网格。在离线 Studio 中查看和转换 GLB、glTF、OBJ、STL、PLY（文本和二进制）、OFF 大模型。<br>
-  <strong>Sculta is an open-source 3D modeling toolkit built with Rattle.</strong> Use MCP to design parametric parts with AI, trace gear interference, analyze cams, pistons and four-bar linkages, and export CSV reports and MP4 animations. Convert closed meshes between 3MF and OBJ or STL via MCP. View and convert GLB, glTF, OBJ, STL, ASCII and binary PLY, and OFF meshes offline in Studio.
+  <strong>Sculta 是基于 Rattle 的开源三维建模工具。</strong> 通过 MCP 让 AI 绘制底板三视图、导出孔位表和 DXF、生成参数化零件、定位齿轮干涉、分析齿轮驱动的凸轮、活塞和四连杆运动并导出 CSV 和 MP4。通过 MCP 在 3MF 与 OBJ、STL 之间转换闭合网格。在离线 Studio 中查看和转换 GLB、glTF、OBJ、STL、PLY（文本和二进制）、OFF 大模型。<br>
+  <strong>Sculta is an open-source 3D modeling toolkit built with Rattle.</strong> Generate dimensioned plate drawings, hole tables and DXF profiles with MCP. Use MCP to design parametric parts with AI, trace gear interference, analyze cams, pistons and four-bar linkages, and export CSV reports and MP4 animations. Convert closed meshes between 3MF and OBJ or STL via MCP. View and convert GLB, glTF, OBJ, STL, ASCII and binary PLY, and OFF meshes offline in Studio.
 </p>
 
 <p align="center">
@@ -167,6 +167,22 @@ For clients using `mcpServers`, replace the paths and restart the client.
 The corresponding call is `sculta_pipe` with `{"outer_radius":12,"inner_radius":9,"height":30,"segments":96,"format":"stl"}`.
 Other tools: `sculta_box`, `sculta_frustum`, `sculta_cylinder`, `sculta_cone`, `sculta_sphere`, `sculta_torus`, `sculta_revolve`.
 All eight save unique local files (OBJ by default, binary STL on request) and return the path, byte size, XYZ extents and mesh counts. Output defaults to `build/models`. Units are chosen by the caller. Open the saved path in Studio for preview. The server can also edit local solids using the following tool.
+
+#### 底板工程图 · Plate drawings
+
+> 绘制 100 × 80 × 20 mm 底板，四角各一个直径 8 mm 的通孔，孔心距相邻两边各 10 mm。中心开直径 35 mm 的通孔。输出三视图、孔位表和 DXF。
+
+更新依赖后重启 MCP。调用 `sculta_plate_drawing`，坐标以俯视图左下角为原点，向右为 X 正向，向上为 Y 正向。
+
+```json
+{"width":100,"depth":80,"thickness":20,"holes":[
+  {"x":10,"y":10,"diameter":8},{"x":90,"y":10,"diameter":8},
+  {"x":90,"y":70,"diameter":8},{"x":10,"y":70,"diameter":8},
+  {"x":50,"y":40,"diameter":35}
+]}
+```
+
+The A3 PDF uses third-angle projection and a coordinate table. Use the stated dimensions in mm. Crowded views may omit hole labels. The CSV follows input order. The 1:1 DXF contains only the closed OUTLINE and HOLES circles. Use up to 12 circular through holes and three decimal places. Touching edges and overlapping or tangent holes are rejected. These review drawings omit tolerances, threads, tooling and machine instructions.
 
 #### 3MF 交换 · 3D printing via MCP
 
