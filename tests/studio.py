@@ -1,5 +1,8 @@
 """Exercise the distributed page with networking disabled."""
 from pathlib import Path
+import time
+import base64
+import json
 import sys
 import struct
 from tempfile import TemporaryDirectory
@@ -92,16 +95,43 @@ with TemporaryDirectory() as tmp, sync_playwright() as pw:
         assert len(mesh)==184 and struct.unpack_from('<I',mesh,80)==(2,)
         assert struct.unpack_from('<12f',mesh,84)==(0,0,1,0,0,0,2,0,0,2,2,0)
         def convert(fmt):
+            # Pace consecutive downloads separately from the renderer.
+            time.sleep(.25)
+            print("Export", fmt, page.inner_text('#info'), flush=True)
             page.select_option('#format', fmt)
             with page.expect_download() as result:
                 page.click('#export')
+                page.wait_for_function("!document.querySelector('#export').disabled")
+                print("Export status", page.inner_text('#info'), flush=True)
             assert result.value.suggested_filename.endswith('.'+fmt)
             return result.value.path().read_bytes()
 
-        for fmt in ('ply','off','obj'):
+        for fmt in ('ply','off','obj','glb','gltf'):
             payload = convert(fmt)
             upload('roundtrip.'+fmt, payload, 'roundtrip.'+fmt+' · 2 三角面')
             assert convert('stl') == mesh
+        doc = json.loads(payload)
+        assert doc['accessors'][0]['max'] == [2,2,0]
+        assert doc['accessors'][0]['count'] == 6
+        # Interleaved positions, indexed triangles, nested quarter-turn and mirror.
+        data = struct.pack('<12f3H', 0,0,0,8, 1,0,0,8, 0,1,0,8, 0,1,2)
+        doc['buffers'] = [dict(byteLength=len(data), uri='data:application/octet-stream;base64,'+
+                               base64.b64encode(data).decode())]
+        doc['bufferViews'] = [dict(buffer=0, byteLength=48, byteStride=16),
+                              dict(buffer=0, byteOffset=48, byteLength=6)]
+        doc['accessors'] = [dict(bufferView=0, componentType=5126, type='VEC3', count=3,
+                                 min=[0,0,0], max=[1,1,0]),
+                            dict(bufferView=1, componentType=5123, type='SCALAR', count=3)]
+        doc['meshes'][0]['primitives'][0]['indices'] = 1
+        doc['nodes'] = [dict(children=[1], translation=[3,4,0],
+                             rotation=[0,0,2**-.5,2**-.5]), dict(mesh=0, scale=[-2,1,1])]
+        upload('nested.gltf', json.dumps(doc).encode(), 'nested.gltf · 1 三角面')
+        assert struct.unpack_from('<12f',convert('stl'),84) == (0,0,1,3,4,0,2,4,0,3,2,0)
+        doc['accessors'][1]['count'] = 6
+        upload('short.gltf', json.dumps(doc).encode(), '布局无效')
+        doc['buffers'][0]['uri'] = 'external.bin'
+        upload('external.gltf', json.dumps(doc).encode(), '内嵌数据')
+        upload('bad.glb', bytes(28), 'GLB 文件头无效')
         upload('colored.ply', b'ply\nformat ascii 1.0\nelement vertex 4\nproperty uchar red\n'
                b'property float z\nproperty float x\nproperty float y\nelement face 1\n'
                b'property list uchar int vertex_indices\nend_header\n255 0 0 0\n255 0 2 0\n'
