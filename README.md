@@ -133,6 +133,18 @@ The renderer uses a software depth buffer and screen-space shading.
 
 </details>
 
+## 桌面版 · Desktop downloads
+
+[下载三平台版本 · Desktop releases](https://github.com/ShuaixinHuang/sculta-rattle/releases) · 选择标题为 Sculta Desktop 的版本，解压并阅读 `START.txt`。双击包内的 `index.html` 打开 Studio。命令行程序可独立生成 OBJ。
+
+| 系统 / Platform | ZIP | CLI |
+|---|---|---|
+| Windows x64 | Sculta-Windows-x64.zip | sculta-rattle.exe |
+| Linux x64 | Sculta-Linux-x64.zip | sculta-rattle |
+| macOS Apple Silicon | Sculta-macOS-arm64.zip | sculta-rattle |
+
+Each ZIP includes browser-based offline Studio and an unsigned Rust compatibility CLI. Check SHA256SUMS.txt before use. MCP and STEP dependencies are separate. Intel Mac users can use the Studio ZIP or build locally with Python 3.10+ and Rust via `python3 tools/desktop.py`. On Windows run `py -3 tools/desktop.py` with Rust and MSVC build tools installed.
+
 ## 建模工具 · Modeling tools
 
 ### 让 AI 直接建模 · Local MCP server
