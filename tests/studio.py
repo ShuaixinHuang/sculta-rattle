@@ -9,11 +9,21 @@ from tempfile import TemporaryDirectory
 from zipfile import ZipFile
 from playwright.sync_api import sync_playwright
 
+# Chinese viewer status text must also be printable on Windows CI.
+sys.stdout.reconfigure(errors="backslashreplace")
+
 with TemporaryDirectory() as tmp, sync_playwright() as pw:
-    with ZipFile(sys.argv[1] if len(sys.argv)>1 else 'build/Sculta-Studio.zip') as archive:
-        assert archive.testzip() is None
-        archive.extractall(tmp)
-    browser = pw.chromium.launch()
+    source = Path(sys.argv[1] if len(sys.argv)>1 else 'build/Sculta-Studio.zip')
+    if source.is_dir():
+        tmp = source.resolve()
+        assert (tmp/'large.html').is_file()
+    else:
+        with ZipFile(source) as archive:
+            assert archive.testzip() is None
+            archive.extractall(tmp)
+    # Hosted macOS and Windows workers may lack a hardware GPU.
+    args = ['--use-angle=swiftshader'] if source.is_dir() else []
+    browser = pw.chromium.launch(args=args)
     page = browser.new_page(offline=True)
     errors = []
     page.on('pageerror', lambda exc: (print(exc, flush=True), errors.append(str(exc))))
@@ -46,7 +56,7 @@ with TemporaryDirectory() as tmp, sync_playwright() as pw:
         data = event.value.path().read_bytes()
         assert event.value.suggested_filename == name+'.obj'
         if name in ('box','frustum'):
-            assert data == Path('examples',name+'.obj').read_bytes(), name
+            assert data == Path('examples',name+'.obj').read_bytes().replace(b'\r\n',b'\n'), name
         else:
             assert b'mtl' not in data and data.count(b'\nf ') > 1000
         with page.expect_download() as event:
@@ -62,9 +72,14 @@ with TemporaryDirectory() as tmp, sync_playwright() as pw:
         # Check source builds and the published viewer.
         page.goto((Path(tmp)/'large.html').as_uri())
         page.set_default_timeout(30000)
+        assert page.evaluate("!!document.querySelector('#view').getContext('webgl2')"), "WebGL2 unavailable"
         def upload(name, payload, expected):
             page.set_input_files('#pick', dict(name=name, mimeType='application/octet-stream', buffer=payload))
-            page.wait_for_function("s => document.querySelector('#info').textContent.includes(s)", arg=expected)
+            try:
+                page.wait_for_function("s => document.querySelector('#info').textContent.includes(s)", arg=expected)
+            except Exception:
+                print(name, page.locator('#info').text_content().encode('utf-8'), flush=True)
+                raise
         upload('quad.obj', b'v 0 0 0\nv 2 0 0\nv 2 2 0\nv 0 2 0\nf -4/1 -3/2 -2/3 -1/4', '2 三角面')
         assert page.evaluate("""() => {
             draw();
