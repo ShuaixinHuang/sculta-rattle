@@ -91,6 +91,25 @@ with TemporaryDirectory() as tmp, sync_playwright() as pw:
         mesh = download.value.path().read_bytes()
         assert len(mesh)==184 and struct.unpack_from('<I',mesh,80)==(2,)
         assert struct.unpack_from('<12f',mesh,84)==(0,0,1,0,0,0,2,0,0,2,2,0)
+        def convert(fmt):
+            page.select_option('#format', fmt)
+            with page.expect_download() as result:
+                page.click('#export')
+            assert result.value.suggested_filename.endswith('.'+fmt)
+            return result.value.path().read_bytes()
+
+        for fmt in ('ply','off','obj'):
+            payload = convert(fmt)
+            upload('roundtrip.'+fmt, payload, 'roundtrip.'+fmt+' · 2 三角面')
+            assert convert('stl') == mesh
+        upload('colored.ply', b'ply\nformat ascii 1.0\nelement vertex 4\nproperty uchar red\n'
+               b'property float z\nproperty float x\nproperty float y\nelement face 1\n'
+               b'property list uchar int vertex_indices\nend_header\n255 0 0 0\n255 0 2 0\n'
+               b'255 0 2 2\n255 0 0 2\n4 0 1 2 3', 'colored.ply · 2 三角面')
+        assert convert('stl') == mesh
+        upload('invalid.off', b'OFF\n3 1 0\n0 0 0\n1 0 0\n0 1 0\n3 0 1 3', '索引')
+        upload('short.off', b'OFF 3 1 0\n0 0 0', '网格数据不完整')
+        upload('binary.ply', b'ply\nformat binary_little_endian 1.0\n', '仅支持 ASCII')
         upload('bad.obj', b'v 0 0 0\nf 1 2 3', '索引')
         upload('bad.stl', bytes(80), '不完整')
         tri = struct.pack('<12fH', 0,0,1, 0,0,0, 1,0,0, 0,1,0, 0)
@@ -99,6 +118,8 @@ with TemporaryDirectory() as tmp, sync_playwright() as pw:
         with page.expect_download() as blocks:
             page.click('#export')
         assert blocks.value.path().read_bytes()==bytes(80)+struct.pack('<I',33000)+tri*33000
+        upload('blocks.off', convert('off'), 'blocks.off · 33,000 三角面')
+        assert convert('stl') == bytes(80)+struct.pack('<I',33000)+tri*33000
         upload('mesh.obj', b'v 0 0 0\nv 1 0 0\nv 0 1 0\n'+b'f 1 2 3\n'*140000, '140,000 三角面')
         assert page.evaluate('parts.length') == 5
         page.click('#fit')
