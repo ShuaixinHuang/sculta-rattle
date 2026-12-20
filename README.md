@@ -1,8 +1,8 @@
 <h1 align="center"><img src="showcase/identity.svg" width="100%" alt="Sculta Rattle · Rust → Rattle · OBJ"></h1>
 
 <p align="center">
-  <strong>Sculta 是基于 Rattle 的开源三维建模工具。</strong> 通过 MCP 从 STEP 底板识别孔槽并生成工程图，或设计带圆角型腔和腰形槽的底板，一次生成 STEP 实体、PDF 三视图、分层 DXF、CSV、STL 和 3MF。还可生成参数化零件、定位齿轮干涉、分析凸轮、活塞和四连杆运动并导出动画。通过 MCP 在 3MF 与 OBJ、STL 之间转换闭合网格。在离线 Studio 中查看和转换 GLB、glTF、OBJ、STL、PLY（文本和二进制）、OFF 大模型。<br>
-  <strong>Sculta is an open-source 3D modeling toolkit built with Rattle.</strong> Extract hole and pocket dimensions from STEP plates. Generate STEP solids, plate drawings, DXF profiles, CSV feature tables, STL and 3MF meshes in one MCP call. Use MCP to design parametric parts with AI, trace gear interference, analyze cams, pistons and four-bar linkages, and export CSV reports and MP4 animations. Convert closed meshes between 3MF and OBJ or STL via MCP. View and convert GLB, glTF, OBJ, STL, ASCII and binary PLY, and OFF meshes offline in Studio.
+  <strong>Sculta 是基于 Rattle 的开源三维建模工具。</strong> 通过 MCP 按六个面汇总加工特征并导出 CSV，从 STEP 底板识别孔槽并生成工程图，或设计带圆角型腔和腰形槽的底板，一次生成 STEP 实体、PDF 三视图、分层 DXF、CSV、STL 和 3MF。还可生成参数化零件、定位齿轮干涉、分析凸轮、活塞和四连杆运动并导出动画。通过 MCP 在 3MF 与 OBJ、STL 之间转换闭合网格。在离线 Studio 中查看和转换 GLB、glTF、OBJ、STL、PLY（文本和二进制）、OFF 大模型。<br>
+  <strong>Sculta is an open-source 3D modeling toolkit built with Rattle.</strong> Group STEP features by entry face and export a CSV for review. Extract hole and pocket dimensions from STEP plates. Generate STEP solids, plate drawings, DXF profiles, CSV feature tables, STL and 3MF meshes in one MCP call. Use MCP to design parametric parts with AI, trace gear interference, analyze cams, pistons and four-bar linkages, and export CSV reports and MP4 animations. Convert closed meshes between 3MF and OBJ or STL via MCP. View and convert GLB, glTF, OBJ, STL, ASCII and binary PLY, and OFF meshes offline in Studio.
 </p>
 
 <p align="center">
@@ -228,6 +228,12 @@ Use `paths.stl` and `paths.3mf` for the same closed mesh in mm. Circular section
 Set `radius` from zero to half the shorter side. The upper limit gives a horizontal or vertical slot, or a circle for equal sides. DXF profiles use circular arcs. The CSV adds `radius_mm` when a radius is nonzero. Features remain axis-aligned with flat floors.
 
 Install the optional STEP requirements above and restart MCP. `include_step` returns `paths.step` independently of STL and 3MF. CadQuery builds the solid from dimensions and reopens it to verify validity and volume. Threaded holes still require explicit nominal previews. STEP export applies to plate drawings only.
+
+##### 六面特征清单 · STEP face inventory
+
+将单个轴对齐的矩形板件放入 MCP 输出目录，调用 `sculta_step_plan`，参数为 `{"filename":"plate.step"}`。按几何上所需的最少进刀方向分组，通孔只列一次。每行包含所在面、世界坐标系下的面原点、局部 U/V 轴及中心坐标，深度向内量。设置 `export_csv=false` 只返回数据。最多支持 12 个独立特征，遇到相交或无法还原的切除体会拒绝整份清单。装夹、刀具可达性和工序顺序需另行审核。
+
+Call `sculta_step_plan` on one axis-aligned rectangular STEP plate in the MCP output directory. The CSV groups features by the fewest geometric entry directions. Through holes appear once with alternative faces listed. U/V offsets use the indicated world-space surface corner. Depth runs inward. Review fixtures, reach and sequencing separately. With STEP dependencies installed, run `python3 tests/step_faces.py`.
 
 ##### STEP 自动出图 · Drawings from STEP
 
@@ -554,6 +560,10 @@ Open `index.html` from the extracted ZIP and choose **Open OBJ / STL / PLY / OFF
 - Actual capacity depends on browser memory and GPU limits. Use the cancel button to release an unfinished import. Opening another file replaces the viewer's current mesh.
 
 ### [下载离线建模工具 · Download Sculta Studio ↓](https://github.com/ShuaixinHuang/sculta-rattle/raw/refs/heads/main/downloads/Sculta-Studio.zip)
+
+**macOS**　Mac 用户可下载上方 ZIP，解压后用浏览器打开 `index.html`。Linux x86-64 的 Rattle 编译器包不能在 macOS 上直接运行。MCP 和 STEP 功能需另行安装，尚未在 macOS 验证。
+
+On Mac, extract the Studio ZIP and open `index.html` in a browser. The packaged Rattle compiler targets Linux x86-64. MCP and STEP require separate installation and remain unverified on macOS.
 
 解压后用电脑浏览器打开 **index.html**。修改长方体或棱台尺寸，拖动旋转，选择 OBJ 或 STL 下载。另有 9 个固定姿态可预览，配套材质在 `models/`。  
 Extract and open **index.html** in a desktop browser. Edit a box or frustum, drag to orbit and export OBJ or binary STL. Explore nine fixed poses with companion materials in `models/`.
