@@ -14,6 +14,7 @@ import slider_crank
 import four_bar
 import radial_cam
 import three_mf
+import plate_drawing
 import argparse
 from array import array
 from itertools import product
@@ -919,6 +920,7 @@ def export_component(name, fmt, solid, **metadata):
 planetary_motion.register(server, write_output)
 slider_crank.register(server, write_output)
 four_bar.register(server, write_output)
+plate_drawing.register(server, write_output)
 radial_cam.register(server, write_output, export_component)
 
 

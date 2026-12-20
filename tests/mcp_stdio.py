@@ -549,6 +549,29 @@ async def exercise(folder):
         for name in ("invalid.3mf", "../cm.3mf"):
             assert (await client.call_tool("sculta_3mf", dict(filename=name, format="obj"))).isError
         assert set(folder.iterdir()) == before
+        import ezdxf
+        plate_args = dict(width=100, depth=80, thickness=20)
+        pattern = [dict(x=10,y=10,diameter=8), dict(x=50,y=40,diameter=35)]
+        drawing = (await invoke("plate_drawing", **plate_args, holes=pattern)).structuredContent
+        pdf, dxf, table = (Path(drawing["paths"][k]) for k in ("pdf","dxf","csv"))
+        assert pdf.read_bytes().startswith(b"%PDF-")
+        doc = ezdxf.readfile(dxf)
+        assert doc.units == ezdxf.units.MM and not doc.audit().errors
+        border, *circles = doc.modelspace()
+        assert border.closed and list(border.get_points("xy")) == [(0,0),(100,0),(100,80),(0,80)]
+        with table.open(newline="") as source:
+            records = list(csv.DictReader(source))
+        assert len(records) == len(circles) == 2
+        for row, circle, h in zip(records, circles, pattern):
+            assert circle.dxf.center == (h["x"], h["y"], 0)
+            assert circle.dxf.radius*2 == float(row["diameter_mm"]) == h["diameter"]
+            assert float(row["x_mm"]) == h["x"] and float(row["y_mm"]) == h["y"]
+            assert float(row["depth_mm"]) == 20
+        before = set(folder.iterdir())
+        for bad in [dict(x=4,y=70,diameter=8),dict(x=18,y=10,diameter=8),
+                    dict(x=10,y=10,diameter=3),dict(x=70.0001,y=20,diameter=2)]:
+            assert (await client.call_tool("sculta_plate_drawing", plate_args | dict(holes=pattern+[bad]))).isError
+        assert set(folder.iterdir()) == before
         print("Mechanical parts, flange contours and planetary assembly passed")
 
 
