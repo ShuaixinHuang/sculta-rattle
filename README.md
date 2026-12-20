@@ -720,6 +720,19 @@ make native-check     # bootstrap if needed, build both CLIs, test and compare o
 
 可单独执行 make compiler-source 下载固定版本，或 make compiler 构建编译器。已有编译器时可指定 RATTLE_DIR。仅使用可信源码和本地编译器。
 
+### 断点续编 · Resumable bootstrap
+
+```sh
+make compiler RATTLE_RESUME=1 RATTLE_JOBS=2 RATTLE_JOB_GIB=4
+make compiler-pack RATTLE_RESUME=1 RATTLE_LIBS=source
+```
+
+中断后用相同参数重试。续编模式在独立的本地缓存中自动备份阶段 0–4 的关键产物，恢复前校验 SHA-256。阶段 1 每 30 秒报告已完成的 MIR、依赖分析和代码生成批次。最后仍会逐字节比对阶段 4 和 5。
+
+Repeat the same command after interruption. Keep `RATTLE_RESUME=1` for subsequent builds to select the same trusted local cache (`<revision>-resume-v1`). Stages 0–4 save checksummed outputs under `rattle/.sculta-checkpoints-v1`. Stage 1 reuses completed AnTT evaluations and reports counts every 30 seconds. Input or worker count changes invalidate backend batches. An interrupted later stage restarts from the previous checkpoint. Stages 4 and 5 must match before installation.
+
+`RATTLE_JOBS` caps Cargo and AnTT concurrency (default CPU count). Available memory also limits concurrency, with at least one worker. `RATTLE_JOB_GIB` sets the initial AnTT worker budget (default 4 GiB). Retries can use more memory. These settings do not cap the entire build. If verification fails, use a fresh `RATTLE_CACHE` and retain the old directory for inspection.
+
 The compiler cache defaults to `$XDG_CACHE_HOME/sculta-rattle` or `~/.cache/sculta-rattle`, outside make clean. Set RATTLE_CACHE to relocate it. RATTLE_SOURCE selects a trusted Git mirror or local repository containing the pinned revision. Cargo and Bazel may still need network access. To use a prebuilt upstream workspace without bootstrapping:
 
 ```sh
