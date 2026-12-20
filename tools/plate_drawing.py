@@ -323,14 +323,16 @@ def plate_solid(width, depth, thickness, features):
     return solid
 
 
-def step_bytes(width, depth, thickness, features):
-    """Build analytic surfaces directly from dimensions and verify the STEP round trip."""
-    from tempfile import TemporaryDirectory
+def cad_kernel():
     try:
         import cadquery as cq
     except ImportError as exc:
         raise ValueError("Install tools/requirements-step.txt and restart MCP for STEP export") from exc
 
+    return cq
+
+
+def build_plate(cq, width, depth, thickness, features):
     part = cq.Workplane("XY").box(width, depth, thickness, centered=False)
     for h in features:
         z = thickness-(h.depth or thickness)
@@ -353,6 +355,14 @@ def step_bytes(width, depth, thickness, features):
                 tool = tool.union(extra)
         part = part.cut(tool)
 
+    return part
+
+
+def step_bytes(width, depth, thickness, features):
+    """Build analytic surfaces directly from dimensions and verify the STEP round trip."""
+    from tempfile import TemporaryDirectory
+    cq = cad_kernel()
+    part = build_plate(cq, width, depth, thickness, features)
     expected = width*depth*thickness-sum(h.volume(thickness) for h in features)
     with TemporaryDirectory() as folder:
         path = Path(folder)/"plate.step"
@@ -364,7 +374,71 @@ def step_bytes(width, depth, thickness, features):
         return path.read_bytes()
 
 
-def register(server, write_output, encode_plate):
+def metric(value):
+    rounded = round(value, 3)
+    if not math.isfinite(value) or abs(value-rounded) > 1e-5:
+        raise ValueError("Plate dimensions must resolve to 0.001 mm")
+    return rounded
+
+
+def classify(cut, thickness):
+    bounds = cut.BoundingBox()
+    if metric(bounds.zmax) != thickness:
+        raise ValueError("Only features opening on the top face are supported")
+    x = metric((bounds.xmin+bounds.xmax)/2)
+    y = metric((bounds.ymin+bounds.ymax)/2)
+    w,h = metric(bounds.xlen),metric(bounds.ylen)
+    depth = metric(bounds.zlen)
+    arcs = [(metric(2*e.radius()),metric(e.Center().z)) for e in cut.Edges()
+            if e.geomType() == "CIRCLE"]
+    diameters = sorted({d for d,z in arcs})
+    if diameters and w == h == diameters[-1]:
+        extra = {}
+        if len(diameters) == 2:
+            conical = any(f.geomType() == "CONE" for f in cut.Faces())
+            shoulder = max(z for d,z in arcs if d == diameters[0])
+            extra = dict(recess="countersink" if conical else "counterbore",
+                         outer=w, recess_depth=metric(thickness-shoulder))
+        elif len(diameters) != 1:
+            raise ValueError("Multiple recesses on a hole are unsupported")
+        return Hole(x=x, y=y, diameter=diameters[0],
+                    depth=None if depth == thickness else depth, **extra)
+    if len(diameters) > 1 or depth == thickness:
+        raise ValueError("Expected a blind rectangular pocket with uniform corner radius")
+    return Pocket(x=x,y=y,width=w,height=h,depth=depth,
+                  radius=metric(diameters[0]/2) if arcs else 0.)
+
+
+def recognize(path):
+    cq = cad_kernel()
+    source = cq.importers.importStep(str(path))
+    solids = source.solids().vals()
+    if len(solids) != 1 or not solids[0].isValid():
+        raise ValueError("Expected one valid STEP solid")
+    part = solids[0]
+    box = part.BoundingBox()
+    origin = [box.xmin,box.ymin,box.zmin]
+    dims = [metric(n) for n in (box.xlen,box.ylen,box.zlen)]
+    if min(dims) <= 0 or max(dims) > 10000:
+        raise ValueError("Expected plate dimensions in (0, 10000] mm")
+    local = part.translate(tuple(-v for v in origin))
+    stock = cq.Solid.makeBox(*dims)
+    removed = stock.cut(local)
+    if not removed.isValid() or len(removed.Solids()) > 12:
+        raise ValueError("Expected up to 12 independent top features")
+    features = sorted((classify(c,dims[2]) for c in removed.Solids()),
+                      key=lambda h:(isinstance(h,Pocket),h.y,h.x))
+    validate(*dims, features, None)
+    # A bounding box and a radius alone cannot distinguish arbitrary cutouts.
+    rebuilt = build_plate(cq,*dims,features).val()
+    for a,b in ((local,rebuilt),(rebuilt,local)):
+        diff = a.cut(b)
+        if not diff.isValid() or diff.Solids():
+            raise ValueError("Reconstructed plate differs from STEP. Check side cuts, fillets or tapers")
+    return dims, origin, features
+
+
+def register(server, write_output, encode_plate, output_dir):
     @server.tool()
     def sculta_plate_drawing(
         width: Length, depth: Length, thickness: Length,
@@ -420,3 +494,23 @@ def register(server, write_output, encode_plate):
                     mesh_volume_mm3=mesh_volume, nominal_thread_preview=(include_models or include_step) and threaded,
                     net_volume_mm3=None if threaded else
                     width*depth*thickness-sum(h.volume(thickness) for h in features))
+
+    @server.tool()
+    def sculta_step_plate(filename: str, draw: bool = True) -> dict[str, object]:
+        """Recognize one axis-aligned rectangular STEP plate with top (+Z) cuts.
+        Return local millimeter dimensions and reusable sculta_plate_drawing inputs.
+        Set draw=false for analysis only. No thread or tolerance inference."""
+        path = output_dir()/filename
+        if (Path(filename).name != filename or path.suffix.lower() not in {".step",".stp"}
+                or path.is_symlink() or not path.is_file() or path.stat().st_size > 16*1024**2):
+            raise ValueError("Use a regular STEP or STP basename up to 16 MiB in the output directory")
+        dims, origin, features = recognize(path)
+        holes = [h for h in features if isinstance(h,Hole)]
+        pockets = [h for h in features if isinstance(h,Pocket)]
+        parameters = dict(width=dims[0],depth=dims[1],thickness=dims[2],
+                          holes=[h.model_dump(exclude_none=True) for h in holes],
+                          pockets=[p.model_dump() for p in pockets])
+        result = sculta_plate_drawing(*dims,holes,pockets) if draw else None
+        return dict(source=filename, origin_mm=origin, unit="mm", parameters=parameters,
+                    paths=result["paths"] if draw else {},
+                    note="Geometry only. Review hole purpose, tolerances and thread callouts.")
