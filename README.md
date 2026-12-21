@@ -125,6 +125,16 @@ python3 showcase/preview.py  # README loops from both films
 python3 showcase/pack.py     # OBJ/MTL archive including four hand poses
 ```
 
+如果 GPU 宣传片已渲染完但合成失败，运行 `bash gpu.sh --encode-only`。
+只用 CPU 和 FFmpeg 即可重建 `build/gpu/EN.mp4` 和 `build/gpu/ZH.mp4`。
+需要 `build/gpu/0000.png` 到 `0599.png` 以及仓库内两部原始宣传片。两种语言都通过 600 帧解码检查后才替换旧视频。
+
+If encoding fails after the GPU showcase render, run `bash gpu.sh --encode-only`
+on a CPU machine with FFmpeg. Keep both original showcase movies and
+`build/gpu/0000.png` through `0599.png`. The command skips Blender and GPU
+setup and checks that both movies decode to 600 frames before replacing
+`build/gpu/EN.mp4` and `build/gpu/ZH.mp4`.
+
 
 The motion tests check all 14 finger segments and the stationary palm. They also check fingertip proximity before the snap, separation after release and middle-finger travel.
 Tests verify indices, reverse edge pairs and outward winding per convex part.
