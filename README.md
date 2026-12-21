@@ -410,6 +410,36 @@ Call `sculta_assemble` with closed model basenames from the output folder. Repla
 - The OBJ keeps named objects in place. The CSV groups identical source filenames. Only the four-view PNG moves parts apart, ordered by center along the explosion axis. The response includes per-instance translations, preview shifts, pair classifications, overlap volumes and all three paths.
 - Limits: 2–16 instances, 100,000 triangles including repeats. Inputs stay unchanged. Interference volumes are mesh estimates, not manufacturing clearance guarantees.
 
+#### 装配运动干涉 · Assembly motion
+
+用 `sculta_assembly_motion` 检查一个运动零件与所有固定件的干涉。下面让边长 2、以原点为中心的立方体沿 X 轴穿过另一个相同的立方体。把文件名换成输出目录中自己的模型名。
+
+```json
+{
+  "parts": [
+    {"name":"slide","filename":"cube.obj","offset":[-4,0,0]},
+    {"name":"stop","filename":"cube.obj"}
+  ],
+  "moving":"slide",
+  "travel":[8,0,0],
+  "samples":9
+}
+```
+
+两个端点都分离。按 0 起算，第 2、6 个采样位置接触，编号 3–5 干涉，编号 4 的重叠体积最大，为 8 立方单位。CSV 记录每对零件每次采样的状态和体积。若有干涉，PNG 在 XY、XZ、YZ 三个平面用红色标出最大干涉对应的实际交集。采样之间的短暂碰撞可能漏检，请按最小特征尺寸和运动速度增加采样数。
+
+After static placement, only `moving` moves. At fraction t, rotate it by
+t × `rotation_deg` in XYZ order around world point `pivot`, then translate by
+t × `travel`. All three vectors default to zero. Mates do not follow the moving part.
+The CSV includes both endpoints and distinguishes contact from positive volume.
+`first_interference` and `worst_interference` refer to sampled poses, with ties
+resolved in input order. The latter includes world-space intersection bounds.
+Both are null and no PNG is written when no sampled pair overlaps. This is
+discrete sampling and cannot certify a collision-free path.
+
+Use 2–301 samples (default 31). Static assembly limits apply. The sum of both
+triangle counts over tested pairs times the sample count may not exceed 5 million.
+
 #### 截面测量与矢量导出 · Cross sections
 
 > 用 sculta_section 在管件 Z=0 处切片，测量扣除内孔后的净面积和内外轮廓总长，导出 DXF。
