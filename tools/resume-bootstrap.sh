@@ -37,12 +37,21 @@ cleanup() {
 }
 trap cleanup EXIT
 
+# Keep the v1 ordering and hash each file once. Reject links and special
+# files before hashing so cp -a cannot restore unchecked entries.
+stage_manifest() {
+    local unexpected
+    unexpected=$(find build ! -type d ! -type f -print -quit) || return 1
+    [[ -z $unexpected ]] || return 1
+    find build -type f -print0 | sort -z | xargs -0 -r sha256sum
+}
+
 save_stage() {
     local number=$1
     shift
     tmp=$(mktemp -d "$state/.saving.XXXXXXXX")
     cp -a --parents -- "$@" "$tmp/"
-    (cd "$tmp" && find build -type f -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
+    (cd "$tmp" && stage_manifest > SHA256SUMS && test -s SHA256SUMS)
     mv -T "$tmp" "$state/$number"
     tmp=
     echo "Saved stage $number"
@@ -50,7 +59,11 @@ save_stage() {
 
 restore_stage() {
     local dir=$state/$1
-    (cd "$dir" && sha256sum --quiet -c SHA256SUMS)
+    if ! (cd "$dir" && [[ -f SHA256SUMS && -s SHA256SUMS && ! -L SHA256SUMS ]] &&
+          stage_manifest | cmp -s - SHA256SUMS); then
+        echo "Stage $1 checkpoint verification FAILED: $dir" >&2
+        return 1
+    fi
     cp -a -- "$dir/build/." build/
     echo "Restored stage $1"
 }
