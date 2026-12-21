@@ -25,7 +25,8 @@ def diagnostic(first, second, overlap, frame):
             xy = (xyz-center)[:, [x, y]] * [scale, -scale] + [360*i+180, 202]
             for face in xy[mesh.tri_verts]:
                 draw.polygon(face.ravel().tolist(), fill=color)
-        draw.text((360*i+12, 388), ["Fixed", "Moving", "Overlap"][i], fill=color)
+        draw.rectangle((360*i+12, 388, 360*i+24, 400), fill=colors[i])
+        draw.text((360*i+32, 388), ["Fixed", "Moving", "Overlap"][i], fill="white")
     draw.text((874, 388), f"Sample {frame}", fill="white")
     out = io.BytesIO()
     image.save(out, format="PNG")

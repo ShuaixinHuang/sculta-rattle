@@ -50,6 +50,8 @@ async def exercise(folder):
         assert png.read_bytes() == base64.b64decode(reply.content[1].data)
         with Image.open(png) as image:
             assert image.getpixel((180, 202)) == (255, 64, 77)
+            for i, color in enumerate([(100, 116, 139), (56, 189, 248), (255, 64, 77)]):
+                assert image.getpixel((360*i+18, 394)) == color
         with Path(report["csv"]).open() as stream:
             rows = list(csv.DictReader(stream))
         assert len(rows) == 18 and rows[-1]["fraction"] == "1.0"
