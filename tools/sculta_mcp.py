@@ -7,6 +7,7 @@ import json
 from mcp.types import CallToolResult, TextContent, ImageContent
 from mesh_ops import arrays, render_views, repair_mesh, simplify_mesh
 from section_export import section_bytes
+from assembly_motion import sweep
 from assembly import Axis, Instance, place, check_pairs, layout, export_geometry, bill
 import mechanical
 import planetary_motion
@@ -906,6 +907,37 @@ def sculta_assemble(parts: Annotated[list[Instance], Field(min_length=2, max_len
         TextContent(type="text", text=json.dumps(payload)),
         ImageContent(type="image", mimeType="image/png", data=base64.b64encode(png).decode("ascii")),
     ])
+
+
+@server.tool()
+def sculta_assembly_motion(
+    parts: Annotated[list[Instance], Field(min_length=2, max_length=16)],
+    moving: str,
+    travel: Vector = (0, 0, 0),
+    rotation_deg: Vector = (0, 0, 0),
+    pivot: Vector = (0, 0, 0),
+    samples: Annotated[int, Field(ge=2, le=301)] = 31,
+    contact_tolerance: Annotated[float, Field(ge=0, le=1e6, allow_inf_nan=False)] = 1e-6,
+) -> CallToolResult:
+    """Sample one named part against all fixed parts after sculta_assemble placement.
+    Interpolate XYZ angles around a world pivot, then add world travel. Include both
+    endpoints. CSV lists every tested pair. A PNG marks the largest pairwise overlap
+    in red if found. Sampling can miss collisions between poses. Mates stay fixed.
+    """
+    placed = place(parts, lambda name: validate_mesh(*analysis_mesh(name)))
+    report, data, png = sweep(placed, moving, travel, rotation_deg, pivot, samples, contact_tolerance)
+    report["csv"] = write_output("assembly-motion", "csv", data)
+    images = []
+    if png is not None:
+        try:
+            report["png"] = write_output("assembly-overlap", "png", png)
+        except Exception:
+            Path(report["csv"]).unlink(missing_ok=True)
+            raise
+        images.append(ImageContent(type="image", mimeType="image/png",
+                                   data=base64.b64encode(png).decode("ascii")))
+    return CallToolResult(structuredContent=report, content=[
+        TextContent(type="text", text=json.dumps(report)), *images])
 
 
 def export_component(name, fmt, solid, **metadata):

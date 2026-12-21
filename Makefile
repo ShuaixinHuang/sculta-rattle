@@ -95,3 +95,4 @@ mcp: $(BIN)
 
 mcp-test: $(BIN)
 	python3 tests/mcp_stdio.py
+	python3 tests/assembly_motion.py
