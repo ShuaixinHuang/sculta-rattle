@@ -53,6 +53,14 @@ native-test: native
 native-check: test native-test
 	python3 tests/compare_cli.py $(BIN) build/sculta-rattle-native --rounds 2
 
+.PHONY: native-arm64 native-arm64-check
+native-arm64:
+	bash tools/arm64.sh
+
+native-arm64-check: $(BIN) native-arm64
+	python3 tests/geometry.py build/sculta-rattle-arm64
+	python3 tests/compare_cli.py $(BIN) build/sculta-rattle-arm64 --rounds 2
+
 .PHONY: cli-musl
 cli-musl: src/main.rt
 	mkdir -p build

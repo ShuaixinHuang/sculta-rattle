@@ -743,6 +743,23 @@ struct Point {
 | --- | --- | --- |
 | 默认 · rustc | `make test` | 移除首行 · Strip the dialect line |
 | 实验性 · Rattle | `make native-check` | 保留原文 · Read `src/main.rt` directly |
+| 可选 · Rattle ARM64 | `make native-arm64` | 使用本地 SDK · Read `src/main.rt` with a local SDK |
+
+<details>
+<summary>在 ARM64 上构建命令行 · Optional ARM64 CLI</summary>
+
+在 ARM64 Linux 或 Android 终端，把可信的 [Rattle ARM64 SDK](https://github.com/mengyun250-max/rattle-arm64#下载-0200) 解压到允许执行程序的目录。0.20.0 是独立移植的 SDK 版本。此目标直接编译当前检出的源码，保留现有 Rust 和 x86-64 构建流程。
+
+On ARM64 Linux or Android, extract a trusted SDK for your host into an executable directory. This optional target uses the independent ARM64 port (tested with SDK 0.20.0), Bash, Make and GNU coreutils. It checks the local SDK manifest and runs offline. As with `make native`, `--unproved` requires trusted inputs. The resulting command is an AArch64 ELF executable.
+
+```sh
+export RATTLE_ARM64_SDK=/path/to/extracted-sdk
+make native-arm64
+./build/sculta-rattle-arm64 torus 8 2 64 32 > ring.obj
+make native-arm64-check  # optional comparison with rustc, also needs Python 3
+```
+
+</details>
 
 <details>
 <summary>原生构建与输出对比 · Native build and output comparison</summary>
