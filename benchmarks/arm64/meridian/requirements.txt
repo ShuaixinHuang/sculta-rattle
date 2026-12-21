@@ -1,0 +1,5 @@
+# Python 3.11+ on ARM64 Linux. Building and running the benchmark only needs NumPy.
+numpy==2.5.5
+# The analytical gear clearance check also needs Shapely.
+shapely==2.2.0
+# Optional mesh previews via scene/render.py only: Mitsuba 3.9.1
