@@ -73,6 +73,13 @@ with TemporaryDirectory() as tmp, sync_playwright() as pw:
         page.goto((Path(tmp)/'large.html').as_uri())
         page.set_default_timeout(30000)
         assert page.evaluate("!!document.querySelector('#view').getContext('webgl2')"), "WebGL2 unavailable"
+        if len(sys.argv)==1:
+            page.keyboard.press("Tab")
+            assert page.evaluate("document.activeElement.id === 'openModel'")
+            with page.expect_file_chooser() as picker:
+                page.keyboard.press("Enter")
+            assert picker.value.element.get_attribute("id") == "pick"
+            picker.value.set_files([])
         def upload(name, payload, expected):
             page.set_input_files('#pick', dict(name=name, mimeType='application/octet-stream', buffer=payload))
             try:

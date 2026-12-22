@@ -5,12 +5,12 @@
 <style>
 *{box-sizing:border-box}body{margin:0;background:#07151e;color:#d9e9ef;font:15px system-ui;display:flex;flex-direction:column;height:100dvh}
 header,footer{display:flex;align-items:center;flex-wrap:wrap;gap:12px;padding:16px 4vw;background:#102430}
-b{letter-spacing:2px;margin-right:auto}button,label{font:inherit;cursor:pointer;background:#203b49;color:inherit;border:0;border-radius:8px;padding:9px 15px}
-label{background:#65e4c6;color:#082a30;font-weight:bold}
+b{letter-spacing:2px;margin-right:auto}button{font:inherit;cursor:pointer;background:#203b49;color:inherit;border:0;border-radius:8px;padding:9px 15px}
+#openModel{background:#65e4c6;color:#082a30;font-weight:bold}
 canvas{width:100%;flex:1;min-height:0;touch-action:none;background:radial-gradient(ellipse,#193746,transparent);cursor:grab}
 #info{overflow-wrap:anywhere;flex:auto}small{color:#9eb8c6}progress{width:100%;accent-color:#65e4c6}
 </style>
-<header><b>◇ SCULTA</b><label>导入模型<input id="pick" type="file" accept=".obj,.stl,.ply,.off,.glb,.gltf" hidden></label>
+<header><b>◇ SCULTA</b><button id="openModel">导入模型</button><input id="pick" type="file" accept=".obj,.stl,.ply,.off,.glb,.gltf" hidden>
 <button id="cancel" hidden>取消</button><button id="fit">复位</button><button id="minus">−</button><button id="plus">＋</button><select id="preset" aria-label="标准视角" style="font:inherit;color:inherit;background:#203b49;padding:8px;border-radius:8px">
 <option value="iso">轴测</option><option value="front">正视</option><option value="top">俯视</option><option value="right">右视</option></select>
 <button id="png" disabled>截图 PNG</button><select id="format" aria-label="导出格式" style="font:inherit;color:inherit;background:#203b49;padding:8px;border-radius:8px"><option value="stl">STL</option><option value="obj">OBJ</option><option value="ply">PLY ASCII</option><option value="bply">PLY 二进制</option><option value="off">OFF</option><option value="glb">GLB</option><option value="gltf">glTF</option></select><button id="export" disabled>导出 STL</button></header>
@@ -438,6 +438,7 @@ function openMesh(file){
     active.postMessage(file);
   }catch(e){fail(e.message)}
 }
+$('openModel').onclick=()=>$('pick').click();
 $('pick').onchange=e=>{openMesh(e.target.files[0]);e.target.value=''};
 document.ondragover=e=>e.preventDefault();
 document.ondrop=e=>{e.preventDefault();openMesh(e.dataTransfer.files[0])};
