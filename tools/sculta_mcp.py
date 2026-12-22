@@ -21,6 +21,7 @@ from array import array
 from itertools import product
 from functools import lru_cache
 import math
+import os
 import struct
 import subprocess
 import tempfile
@@ -32,6 +33,8 @@ from pydantic import BaseModel, Field
 
 ROOT = Path(__file__).resolve().parents[1]
 CLI = ROOT / "build" / "sculta-rattle"
+if os.name == "nt" and CLI.with_suffix(".exe").is_file():
+    CLI = CLI.with_suffix(".exe")
 OUTPUT = ROOT / "build" / "models"
 server = FastMCP("Sculta", instructions="Z-up meshes. All distances are in the same user-selected unit. Return the saved path to the user.")
 Size = Annotated[float, Field(gt=1e-9, le=1e12, allow_inf_nan=False)]

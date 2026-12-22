@@ -169,6 +169,10 @@ make
 .venv/bin/python tests/mcp_stdio.py
 ```
 
+Windows 用户也可以将桌面版中的 `sculta-rattle.exe` 复制到仓库的 `build` 目录，跳过 `make`。虚拟环境中的 Python 路径为 `.venv\Scripts\python.exe`。
+
+On Windows, you can skip `make` by copying the matching desktop release's CLI to `build\sculta-rattle.exe`. Use `.venv\Scripts\python.exe` for the virtual environment.
+
 在支持本地 stdio 的客户端配置中加入以下条目，将路径替换为实际绝对路径，重启客户端。  
 For clients using `mcpServers`, replace the paths and restart the client.
 
