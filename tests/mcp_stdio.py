@@ -544,9 +544,22 @@ async def exercise(folder):
         modified("cm.3mf", b'millimeter', b'centimeter')
         cm = (await invoke("3mf", filename="cm.3mf", format="obj")).structuredContent
         assert (await inspect(Path(cm["path"]).name, expected_xyz=[400,240,120]))["dimensions_match"]
+        # A reflected build item needs reversed winding to retain positive volume.
+        modified("mirror.3mf", b'<item objectid="1"',
+                 b'<item objectid="1" transform="-2 0 0 0 1 0 0 0 1 7 3 -5"')
+        original = await inspect(block_name)
+        for fmt in ("obj", "stl"):
+            mirrored = (await invoke("3mf", filename="mirror.3mf", format=fmt)).structuredContent
+            check = await inspect(Path(mirrored["path"]).name, expected_xyz=[80,24,12])
+            assert check["solid_check_passed"] and check["dimensions_match"]
+            assert math.isclose(check["volume"], 23040)
+            _, y, z = original["bounds_min"]
+            assert check["bounds_min"] == [7-2*original["bounds_max"][0], y+3, z-5]
+        modified("singular.3mf", b'<item objectid="1"',
+                 b'<item objectid="1" transform="0 0 0 0 1 0 0 0 1 0 0 0"')
         modified("invalid.3mf", b'<triangle v1="', b'<triangle v1="99999')
         before = set(folder.iterdir())
-        for name in ("invalid.3mf", "../cm.3mf"):
+        for name in ("invalid.3mf", "singular.3mf", "../cm.3mf"):
             assert (await client.call_tool("sculta_3mf", dict(filename=name, format="obj"))).isError
         assert set(folder.iterdir()) == before
         import ezdxf
