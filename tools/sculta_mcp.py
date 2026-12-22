@@ -102,7 +102,10 @@ def geometry(shape, *args):
 
 def generate(shape, fmt, *args):
     vertices, faces, raw = geometry(shape,*args)
-    data = raw if fmt == "obj" else binary_stl(vertices,faces,sum(len(f)-2 for f in faces))
+    data = raw
+    if fmt == "stl":
+        vertices = stl_points(vertices).tolist()
+        data = binary_stl(vertices,faces,sum(len(f)-2 for f in faces),checked=True)
     return save(shape,fmt,vertices,faces,data)
 
 
@@ -668,7 +671,11 @@ def sculta_compose(steps: Annotated[list[Part], Field(min_length=1,max_length=64
         data = ("".join(f"v {x} {y} {z}\n" for x,y,z in vertices)
                 + "".join(f"f {a+1} {b+1} {c+1}\n" for a,b,c in faces)).encode()
     else:
-        data = binary_stl(vertices,faces,len(faces))
+        # Report the geometry written to disk, including float32 rounding.
+        rounded = stl_points(vertices)
+        result = validate_mesh(rounded, np.asarray(faces, dtype=np.int64))
+        vertices = rounded.tolist()
+        data = binary_stl(vertices,faces,len(faces),checked=True)
     saved = save("assembly",format,vertices,faces,data)
     return PartResult(**saved.model_dump(), volume=result.volume())
 
