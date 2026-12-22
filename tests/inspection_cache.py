@@ -1,0 +1,91 @@
+"""Exercise inspection reuse without building the CLI."""
+# SPDX-License-Identifier: GPL-3.0-or-later
+import os
+from pathlib import Path
+import sys
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+import sculta_mcp as mcp
+
+
+def triangle(width):
+    return f"v 0 0 0\nv {width} 0 0\nv 0 1 0\nf 1 2 3\n".encode()
+
+
+class InspectionCacheTest(unittest.TestCase):
+    def setUp(self):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.folder = Path(tmp.name)
+        self.file = self.folder / "part.obj"
+        self.file.write_bytes(triangle(2))
+        output = patch.object(mcp, "OUTPUT", self.folder)
+        output.start()
+        self.addCleanup(output.stop)
+        mcp._inspections.clear()
+        self.addCleanup(mcp._inspections.clear)
+
+    def test_only_geometry_is_shared(self):
+        other = self.folder / "copy.OBJ"
+        other.write_bytes(self.file.read_bytes())
+        with patch.object(mcp, "inspect_mesh", wraps=mcp.inspect_mesh) as measure:
+            first = mcp.sculta_inspect(self.file.name, (2.25, 1, 0), 0.1)
+            self.assertFalse(first.dimensions_match)
+            first.issues.clear()
+            first.dimensions_xyz[0] = 99
+            second = mcp.sculta_inspect(other.name, (2.25, 1, 0), 0.25)
+            self.assertTrue(second.dimensions_match)
+            self.assertEqual(second.filename, other.name)
+            self.assertEqual(second.issues, ["boundary_edges"])
+            self.assertEqual(second.deviation_xyz, [-0.25, 0, 0])
+            plain = mcp.sculta_inspect(self.file.name)
+            self.assertIsNone(plain.dimensions_match)
+            self.assertIsNone(plain.deviation_xyz)
+            with self.assertRaises(ValueError):
+                mcp.sculta_inspect(self.file.name, (-1, 1, 0))
+            self.assertEqual(measure.call_count, 1)
+
+    def test_same_size_and_timestamp_do_not_hide_edits(self):
+        first = mcp.sculta_inspect(self.file.name)
+        stamp = self.file.stat()
+        self.file.write_bytes(triangle(5))
+        os.utime(self.file, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+        self.assertEqual(first.surface_area, 1)
+        self.assertEqual(mcp.sculta_inspect(self.file.name).surface_area, 2.5)
+        self.file.unlink()
+        with self.assertRaises(ValueError):
+            mcp.sculta_inspect(self.file.name)
+
+    def test_format_and_validation_still_apply(self):
+        mcp.sculta_inspect(self.file.name)
+        stl = self.folder / "part.stl"
+        stl.write_bytes(self.file.read_bytes())
+        with self.assertRaises(ValueError):
+            mcp.sculta_inspect(stl.name)
+        self.assertEqual(len(mcp._inspections), 1)
+        data = mcp.binary_stl([(0, 0, 0), (2, 0, 0), (0, 1, 0)], [[0, 1, 2]], 1)
+        stl.write_bytes(data)
+        with patch.object(mcp, "read_stl", wraps=mcp.read_stl) as parse:
+            self.assertEqual(mcp.sculta_inspect(stl.name).surface_area, 1)
+            self.assertEqual(mcp.sculta_inspect(stl.name).triangles, 1)
+            self.assertEqual(parse.call_count, 1)
+        for invalid in (data[:-1], data + b"x"):
+            stl.write_bytes(invalid)
+            with self.assertRaises(ValueError):
+                mcp.sculta_inspect(stl.name)
+
+    def test_evicts_least_recently_used_report(self):
+        with patch.object(mcp, "_INSPECTION_LIMIT", 2), \
+                patch.object(mcp, "inspect_mesh", wraps=mcp.inspect_mesh) as measure:
+            for width in (1, 2, 1, 3, 1, 2):
+                self.file.write_bytes(triangle(width))
+                self.assertEqual(mcp.sculta_inspect(self.file.name).dimensions_xyz[0], width)
+            self.assertEqual(len(mcp._inspections), 2)
+            self.assertEqual(measure.call_count, 4)
+
+
+if __name__ == "__main__":
+    unittest.main()

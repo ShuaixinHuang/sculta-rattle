@@ -505,6 +505,10 @@ The box has surface area **3456** square units and volume **11520** cubic units.
 
 The inspector reports open edges, edges shared by more than two triangles, inconsistent winding and zero-area triangles. A failed solid check returns null volume. OBJ connectivity uses vertex indices and binary STL uses exact coordinate matches. These checks do not certify printability or rule out self-intersections. Read-only, up to 500,000 triangles. OBJ up to 16 MiB or binary STL up to 25,000,084 bytes.
 
+重复检查 · 在同一个 MCP 服务中调整尺寸或公差时，`sculta_inspect` 复用之前的几何检查结果。服务每次按文件格式和内容摘要匹配，文件内容变化后会重新检查。进程只保留最近使用的 64 份报告，不保存模型数据。
+
+Repeat inspections · Each call validates the file and hashes the bytes it reads. A 64-entry LRU stores geometry reports by format and SHA-256 digest. Filenames, expected dimensions and tolerances are applied per request. After building the CLI and installing MCP dependencies, run `python3 tests/bench_reinspect.py` to time one initial call and six tolerance changes over MCP stdio. Add `--baseline /path/to/previous/tools/sculta_mcp.py` to compare both servers on the same 262,144-triangle OBJ and check that all seven reports agree.
+
 大模型检查压测（Linux） · After building the CLI and installing MCP dependencies, run `python3 tests/bench_inspect.py --parallel`. Each worker checks a 262,144-triangle torus. The script reports three fresh-process runs per format (inspection milliseconds excluding imports, peak process RSS in MiB, volume), then checks four concurrent processes. Omit `--parallel` on memory-limited hosts. Existing per-file limits still apply.
 
 #### 组合建模与编辑 · AI solid editing

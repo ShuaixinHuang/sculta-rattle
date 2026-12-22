@@ -102,5 +102,6 @@ mcp: $(BIN)
 	@python3 tools/sculta_mcp.py
 
 mcp-test: $(BIN)
+	python3 tests/inspection_cache.py
 	python3 tests/mcp_stdio.py
 	python3 tests/assembly_motion.py

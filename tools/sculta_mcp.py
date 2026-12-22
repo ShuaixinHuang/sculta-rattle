@@ -18,6 +18,10 @@ import three_mf
 import plate_drawing
 import argparse
 from array import array
+from collections import OrderedDict
+from hashlib import sha256
+from io import BytesIO
+from threading import Lock
 from itertools import product
 from functools import lru_cache
 import math
@@ -219,33 +223,50 @@ class PartResult(ModelResult):
     volume: float
 
 
-def read_model(name, limit=500000, *, analysis=False):
-    """Return contiguous XYZ and triangle arrays, enforcing the caller's budget early."""
+def model_path(name, limit, analysis):
     if not name or Path(name).name != name or Path(name).suffix.lower() not in (".obj", ".stl"):
         raise ValueError("Use an OBJ or binary STL basename in the output directory")
     path = OUTPUT / name
-    max_bytes = 84+50*limit if analysis and path.suffix.lower()==".stl" else 16*1024**2
-    if path.is_symlink() or not path.is_file() or path.stat().st_size > max_bytes:
+    max_bytes = 16*1024**2
+    if path.suffix.lower() == ".stl":
+        max_bytes = 84 + 50*limit if analysis else min(max_bytes, 84 + 50*limit)
+    if path.is_symlink() or not path.is_file():
         raise ValueError(f"Expected a regular model file up to {max_bytes} bytes")
+    size = path.stat().st_size
+    if size > max_bytes:
+        raise ValueError(f"Expected a regular model file up to {max_bytes} bytes")
+    return path, size
+
+
+def model_snapshot(path, size):
     with path.open("rb") as stream:
-        if path.suffix.lower() == ".stl":
-            return read_stl(stream, limit, max_bytes)
+        raw = stream.read(size + 1)
+    if len(raw) != size:
+        raise ValueError("Model size changed during inspection. Retry the request.")
+    return raw
+
+
+def read_model(name, limit=500000, *, analysis=False):
+    """Return contiguous XYZ and triangle arrays, enforcing the caller's budget early."""
+    path, size = model_path(name, limit, analysis)
+    if path.suffix.lower() == ".stl":
+        return read_stl(model_snapshot(path, size), limit)
+    with path.open("rb") as stream:
         return read_obj(stream, limit)
 
 
-def read_stl(stream, limit, max_bytes):
-    header = stream.read(84)
-    if len(header) != 84:
+def read_stl(raw, limit):
+    if len(raw) < 84:
         raise ValueError("Invalid binary STL header")
-    count = struct.unpack_from("<I",header,80)[0]
-    if not 1 <= count <= limit or 84 + 50*count > max_bytes:
+    count = struct.unpack_from("<I",raw,80)[0]
+    if not 1 <= count <= limit:
         raise ValueError(f"Expected 1 to {limit} triangles within the file limit")
     records = np.dtype([("normal","<3f4"),("corners","<9f4"),("attribute","<u2")])
-    data = np.fromfile(stream, dtype=records, count=count)
-    if len(data) != count or stream.read(1):
+    if len(raw) != 84 + 50*count:
         raise ValueError("Invalid binary STL length")
+    data = np.frombuffer(raw, dtype=records, offset=84)
     xyz = data["corners"].copy().reshape(-1,3)
-    del data
+    del data, raw
     if not np.isfinite(xyz).all() or np.max(np.abs(xyz)) > 1e15:
         raise ValueError("Invalid or excessive STL coordinates")
     # Match exact triples as 12-byte keys. Canonicalize signed zero before
@@ -337,6 +358,40 @@ def edge_counts(triangles, vertex_count):
             int(np.count_nonzero(direction[pairs] == direction[pairs+1])))
 
 
+# Only small reports live across calls. Never retain model bytes or mesh arrays.
+_INSPECTION_LIMIT = 64
+_inspections = OrderedDict()
+_inspection_lock = Lock()
+
+
+def inspection_report(filename):
+    limit = 500000
+    path, size = model_path(filename, limit, analysis=True)
+    # Hash and parse the same snapshot, including on filesystems with coarse mtimes.
+    raw = model_snapshot(path, size)
+    fmt = path.suffix.lower()
+    key = (fmt, sha256(raw).digest())
+    with _inspection_lock:
+        cached = _inspections.get(key)
+        if cached is not None:
+            _inspections.move_to_end(key)
+            return cached.model_copy(deep=True, update={"filename": filename})
+
+    # Parsing and geometry work do not hold the cache lock.
+    if fmt == ".stl":
+        mesh = read_stl(raw, limit)
+    else:
+        mesh = read_obj(BytesIO(raw), limit)
+    del raw
+    report = inspect_mesh(filename, *mesh)
+    with _inspection_lock:
+        _inspections[key] = report.model_copy(deep=True)
+        _inspections.move_to_end(key)
+        if len(_inspections) > _INSPECTION_LIMIT:
+            _inspections.popitem(last=False)
+    return report
+
+
 @server.tool()
 def sculta_inspect(filename: str, expected_xyz: tuple[float, float, float] | None = None,
                    tolerance: Annotated[float, Field(ge=0, allow_inf_nan=False)] = 1e-6) -> Inspection:
@@ -344,16 +399,27 @@ def sculta_inspect(filename: str, expected_xyz: tuple[float, float, float] | Non
     Measure the mesh and check edge incidence, orientation and optional XYZ extents.
     Tolerance is absolute in model units. Null volume means the solid check failed.
     """
-    return inspect_mesh(filename, *analysis_mesh(filename), expected_xyz, tolerance)
+    validate_dimensions(expected_xyz)
+    return compare_dimensions(inspection_report(filename), expected_xyz, tolerance)
 
 
-def inspect_mesh(filename, points, tri, expected_xyz, tolerance):
+def validate_dimensions(expected_xyz):
     if expected_xyz is not None and not all(math.isfinite(x) and x >= 0 for x in expected_xyz):
         raise ValueError("Expected dimensions must be finite and nonnegative")
+
+
+def compare_dimensions(report, expected_xyz, tolerance):
+    if expected_xyz is not None:
+        delta = np.asarray(report.dimensions_xyz) - expected_xyz
+        report.deviation_xyz = delta.tolist()
+        report.dimensions_match = bool(np.all(np.abs(delta) <= tolerance))
+    return report
+
+
+def inspect_mesh(filename, points, tri):
     used = np.unique(tri)
     lo, hi = points[used].min(axis=0), points[used].max(axis=0)
     size = hi - lo
-    delta = None if expected_xyz is None else size - expected_xyz
     boundary, nonmanifold, winding = edge_counts(tri, len(points))
     area = 0.0
     degenerate = 0
@@ -381,9 +447,7 @@ def inspect_mesh(filename, points, tri, expected_xyz, tolerance):
         triangles=len(tri), surface_area=area, volume=volume, boundary_edges=boundary,
         nonmanifold_edges=nonmanifold, winding_conflicts=winding,
         degenerate_triangles=degenerate, solid_check_passed=volume is not None,
-        deviation_xyz=None if delta is None else delta.tolist(),
-        dimensions_match=None if delta is None else bool(np.all(np.abs(delta) <= tolerance)),
-        issues=issues)
+        deviation_xyz=None, dimensions_match=None, issues=issues)
 
 
 CUTTERS = {"hole": 2, "counterbore": 4, "countersink": 4, "slot": 3}
@@ -868,10 +932,11 @@ def sculta_render(filename: str, view_size: Annotated[int, Field(ge=128, le=768)
     """Render a local mesh basename in front, right, top and isometric views.
     Return the PNG directly for visual inspection and save a local copy. Up to 500000 triangles.
     Set inspect=true or supply expected_xyz to include measurements and topology checks."""
+    validate_dimensions(expected_xyz)
     p, f = analysis_mesh(filename)
     report = None
     if inspect or expected_xyz is not None:
-        report = inspect_mesh(filename, p, f, expected_xyz, tolerance).model_dump()
+        report = compare_dimensions(inspect_mesh(filename, p, f), expected_xyz, tolerance).model_dump()
     data = render_views(p, f, view_size)
     image_path = write_output("views","png",data)
     return CallToolResult(structuredContent=report, content=[
