@@ -239,8 +239,12 @@ function readMesh(){
         if(ply){
           // Locate the exact byte boundary, including CRLF and UTF-8 comments.
           const header=new Uint8Array(await file.slice(0,1048576).arrayBuffer());
+          // Use the magic line's terminator. For CR-only headers the first
+          // binary data byte can itself be LF and must not be skipped.
+          const cr=header.indexOf(13), lf=header.indexOf(10);
+          const delimiter=cr>=0&&(lf<0||cr+1<lf)?13:10;
           while(state!=='data'){
-            const end=header.indexOf(10,offset);
+            const end=header.indexOf(delimiter,offset);
             if(end<0)fail('PLY 文件头不完整或超过 1 MiB');
             const line=decoder.decode(header.subarray(offset,end)).trim();
             offset=end+1;
@@ -303,7 +307,7 @@ function readMesh(){
         for(;offset<file.size;offset+=1048576){
           const end=offset+1048576;
           const block=await file.slice(offset,end).arrayBuffer();
-          const lines=(tail+decoder.decode(block,{stream:end<file.size})).split('\n');
+          const lines=(tail+decoder.decode(block,{stream:end<file.size})).split(/\r\n?|\n/);
           tail=end<file.size?lines.pop():'';
           if(tail.length>1048576)fail('OBJ 单行过长');
           for(const raw of lines){

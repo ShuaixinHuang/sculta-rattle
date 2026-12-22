@@ -188,6 +188,11 @@ with TemporaryDirectory() as tmp, sync_playwright() as pw:
         vertices = b''.join(struct.pack('>Bdff',255,0,x,y) for x,y in [(0,0),(2,0),(2,2),(0,2)])
         big = header+vertices+struct.pack('>B4H',4,0,1,2,3)
         upload('big.ply', big, 'big.ply · 2 三角面')
+        if len(sys.argv)==1:
+            upload('cr.obj', b'v 0 0 0\rv 2 0 0\rv 0 3 0\rf 1 2 3', 'cr.obj · 1 三角面')
+            upload('cr.off', b'OFF\r3 1 0\r0 0 0\r2 0 0\r0 3 0\r3 0 1 2', 'cr.off · 1 三角面')
+            cr_header = header.replace(b'\r\n', b'\r').replace(b'\n', b'\r')
+            upload('cr.ply', cr_header+big[len(header):], 'cr.ply · 2 三角面')
         assert convert('stl') == mesh
         upload('truncated.ply', big[:-1], 'PLY 数据不完整')
         upload('range.ply', big[:-1]+bytes([4]), 'PLY 面索引超出范围')
