@@ -79,6 +79,16 @@ async def exercise(folder):
             assert not reply.isError, reply.content
             return reply.structuredContent
 
+        # Translation can change an STL dimension without collapsing any vertex.
+        small = dict(width=0.1, depth=0.2, height=0.3, format="stl")
+        primitive = (await client.call_tool("sculta_box", small)).structuredContent
+        measured = await inspect(Path(primitive["path"]).name)
+        assert primitive["dimensions_xyz"] == measured["dimensions_xyz"]
+        shifted = await compose([dict(op="base", shape="box", dimensions=[0.1,0.2,0.3],
+                                      translate=[1000000,0,0])], "stl")
+        measured = await inspect(Path(shifted["path"]).name)
+        assert shifted["dimensions_xyz"] == measured["dimensions_xyz"]
+        assert math.isclose(shifted["volume"], measured["volume"])
         meta = await compose(flange)
         area = 32*math.sin(math.tau/64)
         expected = area*(40**2*8 + 18**2*11 - 8**2*19 - 6*3**2*8)
