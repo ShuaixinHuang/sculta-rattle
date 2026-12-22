@@ -517,7 +517,7 @@ def wrap(section, step, depth):
 
 def heightmap(step):
     """Sample a grayscale raster and close the surface with a flat back."""
-    from PIL import Image
+    from PIL import Image, ImageOps
     name = step.filename
     if not name or Path(name).name != name or Path(name).suffix.lower() not in (".jpg",".jpeg",".png"):
         raise ValueError("Supply a PNG or JPEG basename")
@@ -533,7 +533,8 @@ def heightmap(step):
         img.thumbnail((step.segments,step.segments))
         if min(img.size)<2:
             raise ValueError("Increase segments or reduce image aspect ratio")
-        rgba = img.convert("RGBA")
+        # Respect camera orientation before mapping displayed rows onto model Y.
+        rgba = ImageOps.exif_transpose(img).convert("RGBA")
         gray = np.asarray(rgba.convert("L"),dtype=float)*np.asarray(rgba.getchannel("A"))/65025
     rows, cols = gray.shape
     x,y = np.meshgrid(np.linspace(-width/2,width/2,cols),np.linspace(-height/2,height/2,rows))

@@ -157,6 +157,17 @@ async def exercise(folder):
         dark = await compose([dict(op="base",shape="heightmap",filename="black.jpg",
                                    dimensions=[30,20,2,1])])
         assert math.isclose(dark["volume"],1200)
+        # EXIF 6 displays the top-left pixel at the top right.
+        marked = Image.new("L", (4, 3), 0)
+        marked.putpixel((0, 0), 255)
+        exif = Image.Exif()
+        exif[274] = 6
+        marked.save(folder/"oriented.png", exif=exif)
+        oriented = await compose([dict(op="base", shape="heightmap", filename="oriented.png",
+                                       dimensions=[30,20,2,1])])
+        vertices = [tuple(map(float, line.split()[1:]))
+                    for line in Path(oriented["path"]).read_text().splitlines() if line.startswith("v ")]
+        assert max(vertices, key=lambda p: p[2]) == (15, 10, 3)
         for shape in ["round_box","chamfer_box"]:
             stock = await compose([dict(op="base",shape=shape,dimensions=[60,40,6,1])])
             assert stock["dimensions_xyz"] == [60,40,6]
