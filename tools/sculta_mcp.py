@@ -279,9 +279,21 @@ def read_stl(raw, limit):
     return xyz[first[order]].astype(np.float64), remap[inverse.reshape(-1,3)]
 
 
+def obj_lines(stream):
+    """Also split CR-only OBJ records without allocating a list of all lines."""
+    for line in stream:
+        start = 0
+        end = line.find(b"\r")
+        while end >= 0 and end + 1 < len(line) and line[end+1] != 10:
+            yield line[start:end]
+            start = end + 1
+            end = line.find(b"\r", start)
+        yield line[start:]
+
+
 def read_obj(stream, limit):
     coords, indices = array("d"), array("q")
-    for index, line in enumerate(stream):
+    for index, line in enumerate(obj_lines(stream)):
         if index == 0:
             line = line.removeprefix(b"\xef\xbb\xbf")
         fields = line.split(b"#",1)[0].split(None, 5)
