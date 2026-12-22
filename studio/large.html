@@ -2,6 +2,7 @@
 <html lang="zh-CN"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Sculta · 大模型预览</title>
+<link rel="stylesheet" href="director.css">
 <style>
 *{box-sizing:border-box}body{margin:0;background:#07151e;color:#d9e9ef;font:15px system-ui;display:flex;flex-direction:column;height:100dvh}
 header,footer{display:flex;align-items:center;flex-wrap:wrap;gap:12px;padding:16px 4vw;background:#102430}
@@ -10,11 +11,49 @@ b{letter-spacing:2px;margin-right:auto}button{font:inherit;cursor:pointer;backgr
 canvas{width:100%;flex:1;min-height:0;touch-action:none;background:radial-gradient(ellipse,#193746,transparent);cursor:grab}
 #info{overflow-wrap:anywhere;flex:auto}small{color:#9eb8c6}progress{width:100%;accent-color:#65e4c6}
 </style>
-<header><b>◇ SCULTA</b><button id="openModel">导入模型</button><input id="pick" type="file" accept=".obj,.stl,.ply,.off,.glb,.gltf" hidden>
+<header><button id="back" hidden>‹ 工作台</button><b>◇ SCULTA</b><button id="openModel">导入模型</button><input id="pick" type="file" accept=".obj,.stl,.ply,.off,.glb,.gltf" hidden>
 <button id="cancel" hidden>取消</button><button id="fit">复位</button><button id="minus">−</button><button id="plus">＋</button><select id="preset" aria-label="标准视角" style="font:inherit;color:inherit;background:#203b49;padding:8px;border-radius:8px">
-<option value="iso">轴测</option><option value="front">正视</option><option value="top">俯视</option><option value="right">右视</option></select>
-<button id="png" disabled>截图 PNG</button><select id="format" aria-label="导出格式" style="font:inherit;color:inherit;background:#203b49;padding:8px;border-radius:8px"><option value="stl">STL</option><option value="obj">OBJ</option><option value="ply">PLY ASCII</option><option value="bply">PLY 二进制</option><option value="off">OFF</option><option value="glb">GLB</option><option value="gltf">glTF</option></select><button id="export" disabled>导出 STL</button></header>
-<canvas id="view"></canvas>
+<option value="custom" disabled>自由视角</option><option value="iso" selected>轴测</option><option value="front">正视</option><option value="top">俯视</option><option value="right">右视</option></select>
+<button id="png" disabled>截图 PNG</button><select id="format" aria-label="导出格式" style="font:inherit;color:inherit;background:#203b49;padding:8px;border-radius:8px"><option value="stl">STL</option><option value="obj">OBJ</option><option value="ply">PLY ASCII</option><option value="bply">PLY 二进制</option><option value="off">OFF</option><option value="glb">GLB</option><option value="gltf">glTF</option></select><button id="export" disabled>导出 STL</button><button id="director" aria-expanded="false" aria-controls="deck" disabled>导演台</button></header>
+<div id="matte"><canvas id="view"></canvas></div>
+<section id="deck" aria-label="导演台" hidden>
+  <div class="strip">
+    <strong>DIRECTOR</strong>
+    <select id="motion" aria-label="自动运镜">
+      <option value="orbit">环绕 360°</option><option value="push">推进</option>
+      <option value="pull">拉远</option><option value="rise">低角度上升</option>
+    </select>
+    <button id="apply" title="从当前构图生成整段运镜，可撤销">应用运镜</button>
+    <button id="undo" disabled>撤销</button>
+    <span class="space"></span>
+    <select id="aspect" aria-label="画幅">
+      <option value="wide">16:9 横屏</option><option value="tall">9:16 竖屏</option>
+      <option value="square">1:1 方形</option>
+    </select>
+    <button id="loadTake">载入镜头</button><input id="takeFile" type="file" accept=".json" hidden>
+    <button id="saveTake">保存镜头</button>
+    <button id="record">录制 WebM</button>
+  </div>
+  <div class="strip transport">
+    <button id="play">▶ 播放</button>
+    <button id="prev" aria-label="上一帧">◀</button><button id="next" aria-label="下一帧">▶</button>
+    <output id="clock" aria-live="off"></output>
+    <label>时长 <input id="seconds" type="number" value="6" min="1" max="60" step="1"> 秒</label>
+    <label><input id="loop" type="checkbox"> 循环</label>
+    <span class="space"></span>
+    <select id="curve" aria-label="插值方式">
+      <option value="smooth">缓入缓出</option><option value="linear">匀速</option>
+      <option value="cut">硬切</option>
+    </select>
+    <button id="key">＋ 关键帧</button><button id="remove">删除帧</button>
+  </div>
+  <div id="track">
+    <div id="marks"></div>
+    <input type="range" id="scrub" min="0" max="180" step="1" value="0" aria-label="时间轴">
+    <div id="ticks" aria-hidden="true"></div>
+  </div>
+  <div class="strip caption"><span id="guide" role="status"></span><span id="count"></span></div>
+</section>
 <footer><progress id="progress" hidden></progress><span id="info" role="status">拖入 OBJ / 二进制 STL / PLY / OFF / GLB / glTF · 文件仅在本机处理</span><small>拖动旋转 · Shift 拖动平移 · 双指平移缩放</small></footer>
 <script>
 'use strict';
@@ -382,7 +421,10 @@ function draw(){
   pending=true;
   requestAnimationFrame(()=>{
     pending=false;
-    const ratio=Math.min(2,devicePixelRatio),w=Math.max(1,Math.round(canvas.clientWidth*ratio)),h=Math.max(1,Math.round(canvas.clientHeight*ratio));
+    const ratio=Math.min(2,devicePixelRatio);
+    const [w,h]=director.resolution() || [
+      Math.max(1,Math.round(canvas.clientWidth*ratio)), Math.max(1,Math.round(canvas.clientHeight*ratio))
+    ];
     if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h}
     gl.viewport(0,0,w,h);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
     if(!scene)return;
@@ -396,6 +438,7 @@ function draw(){
       gl.vertexAttribPointer(0,3,gl.FLOAT,false,0,0);
       gl.drawArrays(gl.TRIANGLES,0,count);
     }
+    director.capture();
   });
 }
 function stop(){
@@ -403,7 +446,7 @@ function stop(){
   worker=null;$('progress').hidden=$('cancel').hidden=true;
 }
 function clearMesh(){
-  stop();scene=null;resetExport();
+  director.reset();stop();scene=null;resetExport();
   $('png').disabled=$('export').disabled=true;
   for(const [buf] of parts)gl.deleteBuffer(buf);
   parts=[];draw();
@@ -446,7 +489,7 @@ function openMesh(file){
         scene={center:m.lo.map((x,i)=>x+span[i]/2),factor:1.83/(Math.hypot(...span)||1)};
         baseName=file.name.replace(/\.[^.]+$/,'')||'model';
         $('png').disabled=$('export').disabled=false;
-        fit();say(file.name+' · '+m.triangles.toLocaleString('en-US')+' 三角面 · '+span.map(n=>+n.toPrecision(5)).join(' × '));
+        fit();director.ready();say(file.name+' · '+m.triangles.toLocaleString('en-US')+' 三角面 · '+span.map(n=>+n.toPrecision(5)).join(' × '));
       }
     };
     active.postMessage(file);
@@ -487,7 +530,7 @@ canvas.onpointermove=e=>{
     if(d>1&&r>1)scale(r/d);
   }else{
     yaw+=(u-x)*.009;pitch+=(v-y)*.009;
-    $('preset').selectedIndex=-1;
+    $('preset').value='custom';
   }
   draw();
 };
@@ -623,4 +666,26 @@ $('export').onclick=async()=>{
 };
 canvas.onwebglcontextlost=e=>{e.preventDefault();program=null;fail('图形设备已重置，请重新打开模型')};
 new ResizeObserver(draw).observe(canvas);
+</script>
+<script src="director.js"></script>
+<script>
+const director=createDirector({
+  canvas, draw, save, name:()=>baseName,
+  camera:()=>({yaw,pitch,zoom,panX,panY}),
+  setCamera:pose=>{
+    ({yaw,pitch,zoom,panX,panY}=pose);
+    $('preset').value='custom';
+    draw();
+  }
+});
+if(location.hash==='#studio' && parent!==window){
+  $('back').hidden=false;
+  $('back').onclick=()=>parent.postMessage('sculta-back','*');
+  const receive=event=>{
+    if(event.source!==parent || !(event.data?.scultaModel instanceof File))return;
+    window.removeEventListener('message',receive);
+    openMesh(event.data.scultaModel);
+  };
+  window.addEventListener('message',receive);
+}
 </script></html>
