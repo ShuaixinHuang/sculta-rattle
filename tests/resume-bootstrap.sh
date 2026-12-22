@@ -87,6 +87,20 @@ test -x build/rattle
 [[ $(grep -cx 'workers 1 2' trace) == 3 ]]
 [[ $(grep -cx build/stage4 trace) == 1 ]]
 rm build/rattle
+snapshot=.sculta-checkpoints-v1/1
+extra=$snapshot/build/stage1/untracked
+for kind in file link; do
+    if [[ $kind == file ]]; then touch "$extra"; else ln -s bootstrap "$extra"; fi
+    expect_failure 1
+    grep -q FAILED log
+    [[ ! -e build/stage1/untracked && ! -L build/stage1/untracked ]]
+    rm "$extra"
+done
+cp "$snapshot/SHA256SUMS" original
+: > "$snapshot/SHA256SUMS"
+expect_failure 1
+grep -q FAILED log
+mv original "$snapshot/SHA256SUMS"
 echo damaged > .sculta-checkpoints-v1/1/build/stage1/bootstrap
 expect_failure 1
 grep -q FAILED log
