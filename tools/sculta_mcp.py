@@ -253,7 +253,9 @@ def read_stl(stream, limit, max_bytes):
 
 def read_obj(stream, limit):
     coords, indices = array("d"), array("q")
-    for line in stream:
+    for index, line in enumerate(stream):
+        if index == 0:
+            line = line.removeprefix(b"\xef\xbb\xbf")
         fields = line.split(b"#",1)[0].split(None, 5)
         if not fields:
             continue

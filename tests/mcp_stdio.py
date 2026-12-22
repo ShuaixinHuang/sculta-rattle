@@ -96,6 +96,11 @@ async def exercise(folder):
         assert source.read_bytes()==original
 
         sample = folder / "sample.obj"
+        # A UTF-8 signature must not hide the first vertex from the OBJ reader.
+        sample.write_text("v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n", encoding="utf-8-sig")
+        check = await inspect(sample.name)
+        assert check["vertices"] == 3 and check["surface_area"] == 0.5
+        assert check["dimensions_xyz"] == [1, 1, 0]
         prefix = "v 0 0 0\nv 1 0 0\nv 0 1 0\nv 0 0 1\nv 99 99 99\n"
         for faces, key, expected_count in [
             ("f 1 2 3", "boundary_edges", 3),
