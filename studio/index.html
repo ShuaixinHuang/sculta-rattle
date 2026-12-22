@@ -211,9 +211,13 @@ canvas.onpointermove=e=>{
   if(!last||!canvas.hasPointerCapture(e.pointerId))return;
   orbit((e.clientX-last[0])*.009,(e.clientY-last[1])*.009,1);last=[e.clientX,e.clientY];
 };
-canvas.onwheel=e=>{e.preventDefault();orbit(0,0,e.deltaY>0 ? .9 : 1.1)};
+canvas.onwheel=e=>{
+  if(!e.deltaY)return;
+  e.preventDefault();
+  orbit(0,0,e.deltaY>0 ? 1/1.1 : 1.1);
+};
 canvas.onkeydown=e=>{
-  const keys={ArrowLeft:[-.1,0,1],ArrowRight:[.1,0,1],ArrowUp:[0,.1,1],ArrowDown:[0,-.1,1],'+':[0,0,1.1],'-':[0,0,.9]};
+  const keys={ArrowLeft:[-.1,0,1],ArrowRight:[.1,0,1],ArrowUp:[0,.1,1],ArrowDown:[0,-.1,1],'+':[0,0,1.1],'-':[0,0,1/1.1]};
   if(keys[e.key]){e.preventDefault();orbit(...keys[e.key])}
 };
 new ResizeObserver(()=>{

@@ -29,6 +29,20 @@ with TemporaryDirectory() as tmp, sync_playwright() as pw:
     page.on('pageerror', lambda exc: (print(exc, flush=True), errors.append(str(exc))))
     page.goto((Path(tmp)/'index.html').as_uri())
     page.set_default_timeout(5000)
+    def check_wheel():
+        # Only the default build includes source changes before the next release.
+        if len(sys.argv)>1:
+            return
+        assert page.evaluate("""() => {
+            const initial=zoom;
+            const wheel=deltaY=>canvas.dispatchEvent(new WheelEvent('wheel',{deltaX:2,deltaY}));
+            wheel(-1);
+            if(!(zoom>initial))return false;
+            wheel(1);
+            wheel(0);
+            return Math.abs(zoom-initial)<1e-10;
+        }""")
+    check_wheel()
     field = page.locator('input').first
     field.fill('0')
     assert page.is_disabled('#save')
@@ -99,6 +113,7 @@ with TemporaryDirectory() as tmp, sync_playwright() as pw:
             c.onpointerup(ev(1,20));c.onpointerup(ev(2,110));
         }""")
         assert page.evaluate('zoom>1.8 && panX>0 && fingers.size===0')
+        check_wheel()
         page.click('#fit')
         assert page.evaluate('zoom===1 && panX===0')
         with page.expect_download() as png:
