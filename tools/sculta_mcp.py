@@ -22,6 +22,7 @@ from itertools import product
 from functools import lru_cache
 import math
 import struct
+import sys
 import subprocess
 import tempfile
 from pathlib import Path
@@ -997,4 +998,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--output-dir", type=Path, default=OUTPUT)
     OUTPUT = parser.parse_args().output_dir.resolve()
+    if sys.platform == "win32":
+        # Loading the native BLAS module during the first trimesh repair can
+        # block the Windows stdio server. Initialize it before serving requests.
+        import scipy.linalg
     server.run(transport="stdio")
