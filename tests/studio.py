@@ -11,9 +11,10 @@ from playwright.sync_api import sync_playwright
 
 # Chinese viewer status text must also be printable on Windows CI.
 sys.stdout.reconfigure(errors="backslashreplace")
+ROOT = Path(__file__).resolve().parents[1]
 
 with TemporaryDirectory() as tmp, sync_playwright() as pw:
-    source = Path(sys.argv[1] if len(sys.argv)>1 else 'build/Sculta-Studio.zip')
+    source = Path(sys.argv[1]) if len(sys.argv)>1 else ROOT / 'build/Sculta-Studio.zip'
     if source.is_dir():
         tmp = source.resolve()
         assert (tmp/'large.html').is_file()
@@ -56,7 +57,7 @@ with TemporaryDirectory() as tmp, sync_playwright() as pw:
         data = event.value.path().read_bytes()
         assert event.value.suggested_filename == name+'.obj'
         if name in ('box','frustum'):
-            assert data == Path('examples',name+'.obj').read_bytes().replace(b'\r\n',b'\n'), name
+            assert data == (ROOT/'examples'/(name+'.obj')).read_bytes().replace(b'\r\n',b'\n'), name
         else:
             assert b'mtl' not in data and data.count(b'\nf ') > 1000
         with page.expect_download() as event:

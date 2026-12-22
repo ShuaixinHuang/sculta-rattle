@@ -7,6 +7,7 @@ from collections import Counter
 from pathlib import Path
 
 BIN = sys.argv.pop(1)
+EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
 
 
 def run(*args):
@@ -165,7 +166,7 @@ class Geometry(unittest.TestCase):
 
     def test_examples(self):
         for args in [("box", 40, 24, 12), ("frustum", 40, 30, 16, 10, 20)]:
-            self.assertEqual(run(*args).stdout, Path("examples", args[0]+".obj").read_text())
+            self.assertEqual(run(*args).stdout, (EXAMPLES / (args[0]+".obj")).read_text())
 
     def test_box(self):
         self.check_solid(("box", 40, 24, 12), 40, 24, 40, 24, 12)
