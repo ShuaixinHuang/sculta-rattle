@@ -981,6 +981,12 @@ def sculta_3mf(filename: str, format: Literal["3mf", "obj", "stl"] = "3mf") -> d
                 or path.stat().st_size > three_mf.LIMIT):
             raise ValueError("Expected a regular 3MF basename up to 16 MiB")
         points, faces, unit = three_mf.unpack(path)
+        if format == "stl":
+            # Only referenced positions are serialized. Compact by index,
+            # preserving distinct vertices for the float32 precision check.
+            used, inverse = np.unique(faces.ravel(), return_inverse=True)
+            points = points[used]
+            faces = inverse.reshape(faces.shape)
         result = save_processed("converted", format, points, faces, len(faces))
         return dict(path=result.path, triangles=len(faces), source_unit=unit, unit="millimeter")
     if format != "3mf":
