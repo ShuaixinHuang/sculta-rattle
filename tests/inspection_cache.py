@@ -28,6 +28,17 @@ class InspectionCacheTest(unittest.TestCase):
         mcp._inspections.clear()
         self.addCleanup(mcp._inspections.clear)
 
+    def test_line_endings_match_for_streamed_and_cached_models(self):
+        for separator in (b"\r", b"\r\n", b"\n"):
+            with self.subTest(separator=separator):
+                lines = [b"\xef\xbb\xbfv 0 0 0", b"v 2 0 0 # width",
+                         b"v 0 1 0", b"f -3 -2 -1"]
+                self.file.write_bytes(separator.join(lines))
+                points, faces = mcp.analysis_mesh(self.file.name)
+                self.assertEqual(faces.tolist(), [[0, 1, 2]])
+                self.assertEqual(points.shape, (3, 3))
+                self.assertEqual(mcp.sculta_inspect(self.file.name).surface_area, 1)
+
     def test_only_geometry_is_shared(self):
         other = self.folder / "copy.OBJ"
         other.write_bytes(self.file.read_bytes())
