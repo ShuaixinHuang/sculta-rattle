@@ -80,6 +80,10 @@ with TemporaryDirectory() as tmp, sync_playwright() as pw:
             except Exception:
                 print(name, page.locator('#info').text_content().encode('utf-8'), flush=True)
                 raise
+        if len(sys.argv)==1:  # Source build, before the packaged viewer is updated.
+            upload('unused.obj', b'v 0 0 0\nv 2 0 0\nv 0 3 0\nv 999 999 999\nf 1 2 3',
+                   '1 三角面 · 2 × 3 × 0')
+            assert page.evaluate("scene.center.join(',') === '1,1.5,0'")
         upload('quad.obj', b'v 0 0 0\nv 2 0 0\nv 2 2 0\nv 0 2 0\nf -4/1 -3/2 -2/3 -1/4', '2 三角面')
         assert page.evaluate("""() => {
             draw();

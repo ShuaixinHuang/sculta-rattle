@@ -36,15 +36,20 @@ function readMesh(){
         const p=gltf||stl?out:pages[pages.length-1];
         let i=gltf||stl?used:3*(vertices%65536);
         p[i]=x;p[i+1]=y;p[i+2]=z;
-        for(let k=0;k<3;k++){
-          lo[k]=Math.min(lo[k],p[i+k]);hi[k]=Math.max(hi[k],p[i+k]);
-        }
         vertices++;
         if(gltf||stl) used+=3;
       }
       // Wait until the GPU upload has been submitted before sending more.
       async function flush(){
         if(!used)return;
+        // Fit the triangles we actually upload. Indexed files may contain
+        // unreferenced positions far outside the visible mesh.
+        for(let i=0;i<used;i+=3){
+          for(let k=0;k<3;k++){
+            const value=out[i+k];
+            lo[k]=Math.min(lo[k],value);hi[k]=Math.max(hi[k],value);
+          }
+        }
         const ack=new Promise(resolve=>onmessage=resolve);
         postMessage({chunk:out.subarray(0,used),offset},[out.buffer]);
         await ack;
