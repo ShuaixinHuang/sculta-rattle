@@ -117,6 +117,18 @@ class RotationalGeometry(unittest.TestCase):
             result = run("cyl",10,2,value)
             self.assertEqual((result.returncode,result.stdout),(2,""))
 
+    def test_cone_tip_requires_an_explicit_zero(self):
+        for ends in [(0, 2), (2, 0)]:
+            tip = run("cone", *ends, 4, 6)
+            self.assertEqual(tip.returncode, 0)
+            self.assertEqual(tip.stdout.count("v "), 8)
+            for tiny in (1e-10, 1e-9):
+                radii = [r or tiny for r in ends]
+                result = run("cone", *radii, 4, 6)
+                self.assertEqual((result.returncode, result.stdout), (2, ""))
+            frustum = run("cone", *(r or 2e-9 for r in ends), 4, 6)
+            self.assertEqual(frustum.stdout.count("v "), 14)
+
     def test_invalid_profiles(self):
         for args in [("cone",0,0,2,6), ("pipe",1,2,3,6), ("torus",1,1,6,4),
                      ("sphere","nan",8,4), ("cyl",1,2,"3.5"), ("revolve",8,1,0,2,-1)]:
