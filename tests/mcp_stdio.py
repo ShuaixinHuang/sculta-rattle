@@ -567,6 +567,13 @@ async def exercise(folder):
             with ZipFile(folder/name, "w") as archive:
                 for key, data in entries.items():
                     archive.writestr(key, data.replace(old,new))
+        # Unreferenced positions cannot affect STL precision.
+        modified("unused.3mf", b'</vertices>',
+                 b'<vertex x="1" y="2" z="3"/><vertex x="1" y="2" z="3"/></vertices>')
+        cleaned = (await invoke("3mf", filename="unused.3mf", format="stl")).structuredContent
+        report = await inspect(Path(cleaned["path"]).name, expected_xyz=[40,24,12])
+        assert report["solid_check_passed"] and report["dimensions_match"]
+        assert report["vertices"] == 8 and math.isclose(report["volume"], 11520)
         modified("cm.3mf", b'millimeter', b'centimeter')
         cm = (await invoke("3mf", filename="cm.3mf", format="obj")).structuredContent
         assert (await inspect(Path(cm["path"]).name, expected_xyz=[400,240,120]))["dimensions_match"]
