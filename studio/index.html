@@ -121,7 +121,9 @@ function update(){
   $('err').textContent=valid?'':text('尺寸须大于 10⁻⁹ 且不超过 10¹²','Enter dimensions above 1e-9 and up to 1e12.');
   $('stl').disabled=$('save').disabled=!valid;
   obj=valid?(samples[kind]||solid(values)):'';
-  if(valid){parse(obj);dims[kind]=inputs.map(x=>x.value)}
+  // Keep the draft across language and model changes, even during a partial edit.
+  if(inputs.length)dims[kind]=inputs.map(x=>x.value);
+  if(valid){parse(obj)}
   else{points=[];polys=[]}
   $('stats').textContent=valid?points.length+text(' 顶点 · ',' vertices · ')+polys.length+text(' 个面',' faces'):'—';
   draw();
