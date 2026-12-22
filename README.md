@@ -35,6 +35,15 @@ Sculta Rattle writes eight vertices and six faces directly into fixed-size array
 
 [296 条原始记录 · Raw data](benchmarks/box/raw.csv)　·　[汇总 · Summary](benchmarks/box/summary.csv)　·　[环境 · Environment](benchmarks/box/environment.txt)
 
+用 `python3 benchmarks/box/compare.py` 复算上表前三项。28.1× 仅适用于历史 rustc 内核对比。以下命令独立测量兼容版与原生版 CLI，包含进程启动和标准输出读取。每个模型预热一次，再交替顺序执行 100 轮，逐次检查 OBJ 字节一致性。请使用新的 CSV 路径。
+
+Run `python3 benchmarks/box/compare.py` to recompute the first three rows. The 28.1× figure applies only to the historical rustc kernels. To compare compatibility and native CLIs including startup and stdout capture, use a fresh CSV path below. Each shape gets one warm-up per binary and 100 alternating paired rounds with byte-for-byte OBJ checks.
+
+```sh
+make native-check
+python3 benchmarks/box/compare.py --cli build/sculta-rattle build/sculta-rattle-native --out build/cli-times.csv
+```
+
 <details>
 <summary>测量方法与版本 · Method and revisions</summary>
 
