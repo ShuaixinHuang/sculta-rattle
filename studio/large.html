@@ -60,10 +60,14 @@ function readMesh(){
           if(bytes.byteLength<28||u32(0)!==0x46546c67||u32(4)!==2||u32(8)!==file.size||
              u32(16)!==0x4e4f534a)fail('GLB 文件头无效');
           const end=20+u32(12);
-          if(end%4||end+8>file.size||u32(end+4)!==0x004e4942||
-             end+8+u32(end)!==file.size)fail('GLB 数据块无效');
+          if(end%4||end>file.size)fail('GLB 数据块无效');
           doc=decode(new Uint8Array(bytes,20,end-20));
-          bin=new Uint8Array(bytes,end+8);
+          // A self-contained GLB can carry all buffers as data URIs in JSON.
+          if(end<file.size){
+            if(end+8>file.size||u32(end+4)!==0x004e4942||
+               end+8+u32(end)!==file.size)fail('GLB 数据块无效');
+            bin=new Uint8Array(bytes,end+8);
+          }
         }else doc=decode(bytes);
         if(doc.asset?.version!=='2.0'||doc.extensionsRequired?.length||
            doc.animations?.length||doc.skins?.length)fail('仅支持未压缩的静态 glTF 2.0');

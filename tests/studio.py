@@ -128,6 +128,13 @@ with TemporaryDirectory() as tmp, sync_playwright() as pw:
         doc = json.loads(payload)
         assert doc['accessors'][0]['max'] == [2,2,0]
         assert doc['accessors'][0]['count'] == 6
+        if len(sys.argv)==1:  # Exercise the source build, not the published ZIP.
+            # The embedded glTF already carries a data URI, so GLB needs only JSON.
+            padded = payload + b' ' * (-len(payload) % 4)
+            header = struct.pack('<4s4I', b'glTF', 2, 20+len(padded), len(padded), 0x4e4f534a)
+            upload('embedded.glb', header+padded, 'embedded.glb · 2 三角面')
+            assert convert('stl') == mesh
+            upload('truncated.glb', header+padded[:-4], 'GLB 文件头无效')
         # Interleaved positions, indexed triangles, nested quarter-turn and mirror.
         data = struct.pack('<12f3H', 0,0,0,8, 1,0,0,8, 0,1,0,8, 0,1,2)
         doc['buffers'] = [dict(byteLength=len(data), uri='data:application/octet-stream;base64,'+
