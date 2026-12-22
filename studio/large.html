@@ -408,7 +408,8 @@ function fail(message){clearMesh();say(message)}
 let panX=0,panY=0,baseName='model';
 function fit(view='iso'){
   $('preset').value=view;
-  [yaw,pitch]={iso:[-.55,.42],front:[0,0],top:[0,Math.PI/2],right:[Math.PI/2,0]}[view];
+  // Looking from +X, +Y goes right and +Z stays up.
+  [yaw,pitch]={iso:[-.55,.42],front:[0,0],top:[0,Math.PI/2],right:[-Math.PI/2,0]}[view];
   panX=panY=0;zoom=1;draw();
 }
 $('preset').onchange=e=>fit(e.target.value);

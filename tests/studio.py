@@ -216,6 +216,23 @@ with TemporaryDirectory() as tmp, sync_playwright() as pw:
         assert page.evaluate('parts.length') == 5
         page.click('#fit')
         assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
+        if len(sys.argv) == 1:  # Current build, not the previous release ZIP.
+            # Viewed from +X, the tall side at +Y must be on the right.
+            upload('side.obj', b'v 0 0 0\nv 0 2 0\nv 0 2 2\nf 1 2 3', '1 三角面')
+            page.select_option('#preset', 'right')
+            assert page.evaluate("""() => {
+                draw();
+                return new Promise(resolve => requestAnimationFrame(() => {
+                    const pixel = new Uint8Array(4);
+                    const dx = Math.floor(Math.min(canvas.width, canvas.height)/6);
+                    function alpha(offset) {
+                        gl.readPixels((canvas.width>>1)+offset,canvas.height>>1,1,1,
+                                      gl.RGBA,gl.UNSIGNED_BYTE,pixel);
+                        return pixel[3];
+                    }
+                    resolve(alpha(dx)>0 && alpha(-dx)===0);
+                }));
+            }""")
         print('Offline large mesh checks passed')
     assert not errors, errors
     browser.close()
