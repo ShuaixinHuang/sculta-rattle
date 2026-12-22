@@ -33,6 +33,15 @@ with TemporaryDirectory() as tmp, sync_playwright() as pw:
     field.fill('0')
     assert page.is_disabled('#save')
     assert page.is_disabled('#stl')
+    if len(sys.argv)==1:
+        # Rebuilding translated labels must not silently restore valid dimensions.
+        page.locator('input').nth(1).fill('37')
+        page.click('#lang')
+        assert field.input_value() == '0'
+        assert page.locator('input').nth(1).input_value() == '37'
+        assert page.is_disabled('#save') and page.is_disabled('#stl')
+        assert 'dimensions' in page.inner_text('#err')
+        page.click('#lang')
     field.fill('12')
     assert page.evaluate("obj.startsWith('v -6 ')")
     page.click('#reset')
