@@ -96,6 +96,7 @@ studio: showcase-test
 
 studio-test: studio
 	python3 tests/studio.py
+	python3 tests/director.py
 
 .PHONY: mcp mcp-test
 mcp: $(BIN)

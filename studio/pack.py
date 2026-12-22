@@ -18,7 +18,8 @@ for shape in ('box', 'frustum'):
     files[shape+'.obj'] = Path('examples', shape+'.obj').read_bytes()
 with ZipFile('build/Sculta-Studio.zip', 'w') as out:
     out.writestr(ZipInfo('index.html'), html, ZIP_DEFLATED)
-    out.writestr(ZipInfo('large.html'), Path('studio/large.html').read_bytes(), ZIP_DEFLATED)
+    for asset in ('large.html', 'director.css', 'director.js'):
+        out.writestr(ZipInfo(asset), (Path('studio') / asset).read_bytes(), ZIP_DEFLATED)
     out.writestr(ZipInfo('LICENSE'), Path('LICENSE').read_bytes(), ZIP_DEFLATED)
     for name, content in sorted(files.items()):
         out.writestr(ZipInfo('models/'+name), content, ZIP_DEFLATED)

@@ -613,6 +613,20 @@ Example cylinder engraving with `sculta_compose`:
 ]}
 ```
 
+### 动画导演台 · Sculta Director
+
+[下载离线 Studio](https://github.com/ShuaixinHuang/sculta-rattle/raw/refs/heads/main/downloads/Sculta-Studio.zip)，解压后打开 `index.html`。选中 **Bastion**，点击 **进入导演台 → 播放**，即可预览六秒环绕镜头。也可以先导入自己的模型，再点击 **导演台**。
+
+![Sculta Director with an orbit track on the Bastion model](showcase/director.png)
+
+1. **构图**　选横屏 16:9、竖屏 9:16 或方形 1:1。拖动旋转，按住 Shift 拖动平移，滚轮缩放。
+2. **排镜头**　拖动时间轴，调整构图，点击 **＋ 关键帧** 或 **更新关键帧**。点击菱形可跳转。选择匀速、缓入缓出或硬切。应用运镜会从当前视角重建整段轨道，可撤销。
+3. **保存**　返回工作台或更换模型前，先保存 `.camera.json`。文件只含相机轨道和画幅，能搭配其他模型使用。录制 WebM 时请保持页面可见，实际帧率取决于设备性能。
+
+Open the extracted Studio, select a model and click **Open Director**. For an imported mesh use **导演台** in the viewer. Scrub the 30 fps timeline, adjust the view, then add or update a key. Choose a 1–60 second duration and linear, eased or hard-cut transitions. Presets include orbit, push, pull and rise. Save the camera JSON before changing models or returning to Studio.
+
+WebM recording runs in real time in browsers with WebGL 2, canvas capture and WebM MediaRecorder support. Output is 1280×720, 720×1280 or 960×960. Camera tracks animate the orthographic view of a static mesh. Mesh exports retain the original coordinates.
+
 ### 大模型导入 · Large mesh viewer
 
 下载下方 Studio 压缩包，解压并打开 `index.html`，点击「导入大模型」。拖入 OBJ、二进制 STL、ASCII 或二进制 PLY、OFF、GLB 或内嵌式 glTF，用双指缩放和平移，或按住 Shift 拖动平移。可切换正视、俯视、右视和轴测视角，保存透明背景 PNG，或从格式菜单选择上述六种格式之一，按原坐标导出。所有处理均在本机完成。
