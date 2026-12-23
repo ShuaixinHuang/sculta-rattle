@@ -591,8 +591,15 @@ async def exercise(folder):
         modified("singular.3mf", b'<item objectid="1"',
                  b'<item objectid="1" transform="0 0 0 0 1 0 0 0 1 0 0 0"')
         modified("invalid.3mf", b'<triangle v1="', b'<triangle v1="99999')
+        # Each malformed document still contains the complete original solid.
+        # Reject ambiguous structure before the importer can silently flatten it.
+        modified("components.3mf", b'</mesh>', b'</mesh><components/>')
+        modified("meshes.3mf", b'</mesh>', b'</mesh><mesh/>')
+        modified("vertices.3mf", b'</vertices>', b'</vertices><vertices/>')
+        modified("triangles.3mf", b'</triangles>', b'</triangles><triangles/>')
         before = set(folder.iterdir())
-        for name in ("invalid.3mf", "singular.3mf", "../cm.3mf"):
+        for name in ("invalid.3mf", "singular.3mf", "../cm.3mf", "components.3mf",
+                     "meshes.3mf", "vertices.3mf", "triangles.3mf"):
             assert (await client.call_tool("sculta_3mf", dict(filename=name, format="obj"))).isError
         assert set(folder.iterdir()) == before
         import ezdxf
