@@ -59,10 +59,18 @@ def unpack(path):
     if len(items) != 1 or len(objects) != 1 or items[0].attrib["objectid"] != objects[0].attrib["id"]:
         raise ValueError("Use a single 3MF object and build item")
     obj = objects[0]
-    if obj.get("type", "model") != "model" or obj.find("mesh", ns) is None:
+    meshes = obj.findall("mesh", ns)
+    if (obj.get("type", "model") != "model" or len(meshes) != 1
+            or obj.find("components", ns) is not None):
         raise ValueError("Expected one direct mesh without components")
-    vertices = obj.findall("mesh/vertices/vertex", ns)
-    triangles = obj.findall("mesh/triangles/triangle", ns)
+    # Vertex indices belong to a single mesh. Flattening several tables can
+    # silently redirect triangles to vertices from another part of the file.
+    vertex_tables = meshes[0].findall("vertices", ns)
+    triangle_tables = meshes[0].findall("triangles", ns)
+    if len(vertex_tables) != 1 or len(triangle_tables) != 1:
+        raise ValueError("Expected one vertex table and one triangle table")
+    vertices = vertex_tables[0].findall("vertex", ns)
+    triangles = triangle_tables[0].findall("triangle", ns)
     if not 0 < len(vertices) <= 3*FACES or not 0 < len(triangles) <= FACES:
         raise ValueError("Expected a mesh with at most 100000 triangles")
     p = np.array([[float(v.attrib[k]) for k in ("x","y","z")] for v in vertices])
