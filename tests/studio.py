@@ -21,6 +21,13 @@ with TemporaryDirectory() as tmp, sync_playwright() as pw:
     else:
         with ZipFile(source) as archive:
             assert archive.testzip() is None
+            # Desktop installers extract this archive directly. Catch stale viewer assets.
+            if source.resolve() == (ROOT / 'downloads/Sculta-Studio.zip').resolve():
+                for asset in ('large.html', 'director.js', 'director.css'):
+                    shipped = archive.read(asset).decode('utf-8').replace('\r\n', '\n')
+                    assert shipped == (ROOT / 'studio' / asset).read_text(encoding='utf-8'), (
+                        f'Stale {asset} in downloads/Sculta-Studio.zip. Rebuild with make studio.'
+                    )
             archive.extractall(tmp)
     # Hosted macOS and Windows workers may lack a hardware GPU.
     args = ['--use-angle=swiftshader'] if source.is_dir() else []

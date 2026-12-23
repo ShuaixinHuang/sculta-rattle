@@ -1,12 +1,14 @@
 'use strict';
 
 // Tracks contain camera poses only. They never reference a mesh or its GPU buffers.
-function createDirector({canvas, draw, camera, setCamera, name, save}) {
+function createDirector({canvas, draw, camera, setCamera, name, save, status}) {
   const el = id => document.getElementById(id);
   const fps = 30, fields = ['yaw', 'pitch', 'zoom', 'panX', 'panY'];
   const sizes = {wide: [1280, 720], tall: [720, 1280], square: [960, 960]};
   const curves = ['linear', 'smooth', 'cut'];
-  const history = [];
+  const history = [], future = [];
+  const markers = new Map();
+  let holds = [];
   let take, frame = 0, animation = 0, recording, generation = 0;
   const guide = text => el('guide').textContent = text;
   const limit = (x, low, high) => Math.min(high, Math.max(low, x));
@@ -21,6 +23,13 @@ function createDirector({canvas, draw, camera, setCamera, name, save}) {
       for (let i = 1; i <= 4; i++) {
         keys.push({...start, frame: Math.round(i * length / 4), yaw: start.yaw + i * Math.PI / 2});
       }
+    } else if (type === 'detail') {
+      // Keep the chosen point in the center, including after a manual pan.
+      const zoom = Math.min(100, start.zoom * 1.85);
+      const ratio = zoom / start.zoom;
+      const close = {...start, zoom, panX: start.panX * ratio, panY: start.panY * ratio};
+      const enter = Math.round((length - Math.min(fps, length / 3)) / 2);
+      keys.push({...close, frame: enter}, {...close, frame: length - enter}, {...start, frame: length});
     } else {
       const end = {...start, frame: length};
       if (type === 'rise') end.pitch = start.pitch + Math.PI / 3;
@@ -50,12 +59,15 @@ function createDirector({canvas, draw, camera, setCamera, name, save}) {
   }
 
   function seek(f) {
+    markers.get(frame)?.classList.remove('current');
     frame = limit(Math.round(f), 0, take.length);
     setCamera(poseAt(frame));
     el('scrub').value = frame;
     el('clock').textContent = time(frame);
-    const current = el('marks').querySelector('[data-frame="' + frame + '"]');
-    el('marks').querySelector('.current')?.classList.remove('current');
+    const held = holds.some(([a, b]) => frame >= a && frame < b);
+    el('clock').classList.toggle('held', held);
+    el('scrub').setAttribute('aria-valuetext', time(frame) + (held ? ' 定格' : ''));
+    const current = markers.get(frame);
     current?.classList.add('current');
     el('key').textContent = current ? '更新关键帧' : '＋ 关键帧';
     el('remove').disabled = !current || take.keys.length === 1;
@@ -69,9 +81,28 @@ function createDirector({canvas, draw, camera, setCamera, name, save}) {
     el('scrub').max = take.length;
     el('curve').value = take.curve;
     el('undo').disabled = !history.length;
-    el('count').textContent = take.keys.length + ' 个关键帧 · ' + fps + ' FPS';
-    el('marks').replaceChildren(...take.keys.map(key => {
+    el('redo').disabled = !future.length;
+    // Derive holds from consecutive equal poses. Even older v1 readers play them.
+    holds = [];
+    take.keys.forEach((key, i) => {
+      const prev = take.keys[i - 1];
+      if (prev && fields.every(field => prev[field] === key[field])) {
+        holds.push([prev.frame, key.frame]);
+      }
+    });
+    el('holds').replaceChildren(...holds.map(([a, b]) => {
+      const band = document.createElement('span');
+      band.style.left = (100 * a / take.length) + '%';
+      band.style.width = (100 * (b - a) / take.length) + '%';
+      return band;
+    }));
+    const stillFrames = holds.reduce((sum, [a, b]) => sum + b - a, 0);
+    el('count').textContent = (stillFrames ? '定格 ' + +(stillFrames / fps).toFixed(2) + ' 秒 · ' : '') +
+      take.keys.length + ' 个关键帧 · ' + fps + ' FPS';
+    markers.clear();
+    el('keys').replaceChildren(...take.keys.map(key => {
       const button = document.createElement('button');
+      markers.set(key.frame, button);
       button.dataset.frame = key.frame;
       button.textContent = '◆';
       button.style.left = (100 * key.frame / take.length) + '%';
@@ -90,11 +121,39 @@ function createDirector({canvas, draw, camera, setCamera, name, save}) {
 
   function edit(next, f = frame) {
     pause();
+    generation++;
+    future.length = 0;
     history.push({take, frame});
     if (history.length > 30) history.shift();
     take = next;
     refresh(f);
     guide('拖动画面调整构图，再添加或更新关键帧。');
+  }
+
+  function restore(from, to, message) {
+    if (!from.length) return;
+    pause();
+    generation++;
+    to.push({take, frame});
+    const state = from.pop();
+    take = state.take;
+    refresh(state.frame);
+    guide(message);
+  }
+
+  function insertHold() {
+    pause();
+    const duration = Number(el('holdSeconds').value) * fps;
+    const length = take.length + duration;
+    if (length > 60 * fps) return guide('定格后会超过 60 秒，请缩短镜头或选择更短的定格。');
+    const pose = camera();
+    const keys = take.keys.filter(key => key.frame < frame);
+    keys.push({...pose, frame}, {...pose, frame: frame + duration});
+    for (const key of take.keys) {
+      if (key.frame > frame) keys.push({...key, frame: key.frame + duration});
+    }
+    edit({...take, length, keys});
+    guide('已定格 ' + duration / fps + ' 秒，后续镜头已顺延。点击「从头」预览。');
   }
 
   function pause() {
@@ -113,8 +172,9 @@ function createDirector({canvas, draw, camera, setCamera, name, save}) {
       const elapsed = Math.max(0, Math.floor((now - start) * fps / 1000));
       if (elapsed >= take.length && (recording || !el('loop').checked)) {
         seek(take.length);
-        if (recording) stopRecording(true);
-        pause();
+        // seek() schedules a WebGL draw. Do not stop before that draw reaches capture().
+        if (recording) recording.finishing = true;
+        else pause();
         return;
       }
       const f = elapsed % take.length;
@@ -126,6 +186,7 @@ function createDirector({canvas, draw, camera, setCamera, name, save}) {
 
   function show(open) {
     pause();
+    if (!open) generation++;
     el('deck').hidden = !open;
     el('director').setAttribute('aria-expanded', String(open));
     document.body.classList.toggle('directing', open);
@@ -139,10 +200,17 @@ function createDirector({canvas, draw, camera, setCamera, name, save}) {
 
   el('director').onclick = () => show(el('deck').hidden);
   el('play').onclick = play;
+  el('restart').onclick = () => { pause(); seek(0); play(); };
+  el('hold').onclick = insertHold;
   el('prev').onclick = () => { pause(); seek(frame - 1); };
   el('next').onclick = () => { pause(); seek(frame + 1); };
   el('scrub').oninput = event => { pause(); seek(+event.target.value); };
-  el('apply').onclick = () => edit(template(el('motion').value, take.length), 0);
+  el('apply').onclick = () => {
+    const motion = el('motion').value;
+    if (motion === 'detail' && camera().zoom >= 100) return guide('已放至最大，请先缩小画面再应用特写。');
+    edit(template(motion, take.length), 0);
+    if (motion === 'detail') guide('已生成推近、定格、拉回三个阶段。点击「从头」预览。');
+  };
   el('aspect').onchange = () => edit({...take, aspect: el('aspect').value});
   el('curve').onchange = () => edit({...take, curve: el('curve').value});
   el('key').onclick = () => {
@@ -155,15 +223,17 @@ function createDirector({canvas, draw, camera, setCamera, name, save}) {
     const keys = take.keys.filter(key => key.frame !== frame);
     if (keys.length) edit({...take, keys});
   };
-  el('undo').onclick = () => {
-    pause();
-    const previous = history.pop();
-    if (previous) {
-      take = previous.take;
-      refresh(previous.frame);
-      guide('已撤销上一次编辑。');
-    }
-  };
+  el('undo').onclick = () => restore(history, future, '已撤销上一次编辑。');
+  el('redo').onclick = () => restore(future, history, '已重做上一次编辑。');
+  document.addEventListener('keydown', event => {
+    if (!take || el('deck').hidden || recording || event.defaultPrevented || event.isComposing ||
+        event.altKey || !(event.ctrlKey || event.metaKey) || event.target.isContentEditable ||
+        event.target.matches('input:not([type="range"]):not([type="checkbox"]), select, textarea')) return;
+    const key = event.key.toLowerCase();
+    if (key !== 'z' && key !== 'y') return;
+    event.preventDefault();
+    el(key === 'y' || event.shiftKey ? 'redo' : 'undo').click();
+  });
   el('seconds').onchange = event => {
     const length = event.target.valueAsNumber * fps;
     if (!event.target.validity.valid || !Number.isFinite(length)) {
@@ -202,22 +272,33 @@ function createDirector({canvas, draw, camera, setCamera, name, save}) {
     guide('已保存相机轨道，可搭配其他模型使用。');
   };
   el('loadTake').onclick = () => el('takeFile').click();
-  el('takeFile').onchange = async event => {
+  el('takeFile').onchange = event => {
     const file = event.target.files[0];
     event.target.value = '';
-    if (!file) return;
+    if (file) return loadTake(file);
+  };
+
+  async function loadTake(file) {
+    if (recording) return guide('正在录制，请先结束录制再载入镜头。');
+    // A later edit followed by undo can restore the same take object.
+    // Check the generation, not object identity, before applying an async read.
     const token = ++generation;
-    const active = take;
+    let next;
     try {
       if (file.size > 512 * 1024) throw Error();
-      const next = parse(await file.text());
-      if (token !== generation || take !== active) return;
-      edit(next, 0);
-      guide('镜头已载入。');
+      next = parse(await file.text());
     } catch {
-      if (token === generation) guide('镜头文件无效或过大，原轨道已保留。');
+      if (token === generation) {
+        const report = el('deck').hidden ? status : guide;
+        report('镜头文件无效或过大，未更改模型和轨道。');
+      }
+      return;
     }
-  };
+    if (token !== generation) return;
+    if (el('deck').hidden) show(true);
+    edit(next, 0);
+    guide('镜头已载入。');
+  }
 
   const supported = canvas.captureStream && window.MediaRecorder &&
     MediaRecorder.isTypeSupported('video/webm');
@@ -236,6 +317,7 @@ function createDirector({canvas, draw, camera, setCamera, name, save}) {
 
   el('record').onclick = () => {
     if (recording) return pause();
+    generation++;
     pause();
     seek(0);
     let stream;
@@ -273,11 +355,22 @@ function createDirector({canvas, draw, camera, setCamera, name, save}) {
 
   function capture() {
     if (!recording) return;
-    const {ctx} = recording;
+    const session = recording;
+    const {ctx} = session;
     const {width, height} = ctx.canvas;
     ctx.fillStyle = '#0b202c';
     ctx.fillRect(0, 0, width, height);
     ctx.drawImage(canvas, 0, 0, width, height);
+    if (session.finishing) {
+      session.finishing = false;
+      session.stream.getVideoTracks()[0]?.requestFrame?.();
+      // Let canvas capture process the last paint. Cancellation still wins.
+      animation = requestAnimationFrame(() => {
+        if (recording !== session) return;
+        stopRecording(true);
+        pause();
+      });
+    }
   }
 
   // Manual camera changes should never compete with the playback clock.
@@ -288,11 +381,14 @@ function createDirector({canvas, draw, camera, setCamera, name, save}) {
   return {
     resolution: () => take && !el('deck').hidden ? sizes[take.aspect] : null,
     capture,
+    loadTake,
     reset() {
-      generation++;
       show(false);
-      history.length = 0;
+      markers.clear();
+      history.length = future.length = 0;
+      holds = [];
       take = null;
+      el('holdSeconds').value = '1';
       el('motion').value = 'orbit';
       el('director').disabled = true;
     },

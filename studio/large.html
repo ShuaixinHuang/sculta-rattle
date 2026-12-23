@@ -20,11 +20,13 @@ canvas{width:100%;flex:1;min-height:0;touch-action:none;background:radial-gradie
   <div class="strip">
     <strong>DIRECTOR</strong>
     <select id="motion" aria-label="自动运镜">
-      <option value="orbit">环绕 360°</option><option value="push">推进</option>
+      <option value="orbit">环绕 360°</option><option value="detail">推近特写</option>
+      <option value="push">推进</option>
       <option value="pull">拉远</option><option value="rise">低角度上升</option>
     </select>
     <button id="apply" title="从当前构图生成整段运镜，可撤销">应用运镜</button>
-    <button id="undo" disabled>撤销</button>
+    <button id="undo" title="撤销 (Ctrl / ⌘ Z)" disabled>撤销</button>
+    <button id="redo" title="重做 (Ctrl / ⌘ Shift Z)" disabled>重做</button>
     <span class="space"></span>
     <select id="aspect" aria-label="画幅">
       <option value="wide">16:9 横屏</option><option value="tall">9:16 竖屏</option>
@@ -35,12 +37,19 @@ canvas{width:100%;flex:1;min-height:0;touch-action:none;background:radial-gradie
     <button id="record">录制 WebM</button>
   </div>
   <div class="strip transport">
+    <button id="restart" title="从头播放" aria-label="从头播放">↺ 从头</button>
     <button id="play">▶ 播放</button>
     <button id="prev" aria-label="上一帧">◀</button><button id="next" aria-label="下一帧">▶</button>
     <output id="clock" aria-live="off"></output>
     <label>时长 <input id="seconds" type="number" value="6" min="1" max="60" step="1"> 秒</label>
     <label><input id="loop" type="checkbox"> 循环</label>
     <span class="space"></span>
+    <div class="hold-tools">
+      <button id="hold" title="保留当前构图并顺延后续关键帧">插入定格</button>
+      <select id="holdSeconds" aria-label="定格时长">
+        <option value="1">1 秒</option><option value="2">2 秒</option><option value="3">3 秒</option>
+      </select>
+    </div>
     <select id="curve" aria-label="插值方式">
       <option value="smooth">缓入缓出</option><option value="linear">匀速</option>
       <option value="cut">硬切</option>
@@ -48,7 +57,7 @@ canvas{width:100%;flex:1;min-height:0;touch-action:none;background:radial-gradie
     <button id="key">＋ 关键帧</button><button id="remove">删除帧</button>
   </div>
   <div id="track">
-    <div id="marks"></div>
+    <div id="marks"><div id="holds" aria-hidden="true"></div><div id="keys"></div></div>
     <input type="range" id="scrub" min="0" max="180" step="1" value="0" aria-label="时间轴">
     <div id="ticks" aria-hidden="true"></div>
   </div>
@@ -384,7 +393,7 @@ function readMesh(){
 const $=id=>document.getElementById(id);
 const canvas=$('view'), gl=canvas.getContext('webgl2',{alpha:true,antialias:false});
 const say=s=>$('info').textContent=s;
-let worker, parts=[], scene, yaw, pitch, zoom, program, pending=false;
+let worker, parts=[], incoming=[], scene, yaw, pitch, zoom, program, pending=false;
 function init(){
   if(!gl)throw Error('需要启用 WebGL 2 的浏览器');
   program=gl.createProgram();
@@ -444,14 +453,18 @@ function draw(){
 function stop(){
   if(worker)worker.terminate();
   worker=null;$('progress').hidden=$('cancel').hidden=true;
+  for(const [buf] of incoming)gl.deleteBuffer(buf);
+  incoming=[];
 }
-function clearMesh(){
-  director.reset();stop();scene=null;resetExport();
-  $('png').disabled=$('export').disabled=true;
+function replaceMesh(next){
+  director.reset();
   for(const [buf] of parts)gl.deleteBuffer(buf);
-  parts=[];draw();
+  parts=next;
+  scene=null;
+  resetExport();
+  $('png').disabled=$('export').disabled=true;
 }
-function fail(message){clearMesh();say(message)}
+function fail(message){stop();say(message)}
 let panX=0,panY=0,baseName='model';
 function fit(view='iso'){
   $('preset').value=view;
@@ -462,7 +475,15 @@ function fit(view='iso'){
 $('preset').onchange=e=>fit(e.target.value);
 function openMesh(file){
   if(!file)return;
-  clearMesh();
+  if(/\.json$/i.test(file.name)){
+    if(!scene || worker)return say('请先完成模型载入，再拖入相机轨道。');
+    return director.loadTake(file);
+  }
+  if(!/\.(obj|stl|ply|off|glb|gltf)$/i.test(file.name)){
+    return say('请选择 OBJ、STL、PLY、OFF、GLB、glTF 或镜头 JSON。');
+  }
+  // Keep the current mesh and its camera history until the worker validates every chunk.
+  stop();
   try{
     if(!program)init();
     const url=URL.createObjectURL(new Blob(['('+readMesh.toString()+')()'],{type:'text/javascript'}));
@@ -481,9 +502,11 @@ function openMesh(file){
         gl.bindBuffer(gl.ARRAY_BUFFER,buf);
         gl.bufferData(gl.ARRAY_BUFFER,m.chunk,gl.STATIC_DRAW);
         if(!buf||gl.getError()!==gl.NO_ERROR){gl.deleteBuffer(buf);return fail('显存不足或设备不可用')}
-        parts.push([buf,m.chunk.length/3]);active.postMessage(1);
+        incoming.push([buf,m.chunk.length/3]);active.postMessage(1);
       }
       if(m.done){
+        replaceMesh(incoming);
+        incoming=[];
         stop();
         const span=m.hi.map((x,i)=>x-m.lo[i]);
         scene={center:m.lo.map((x,i)=>x+span[i]/2),factor:1.83/(Math.hypot(...span)||1)};
@@ -664,13 +687,13 @@ $('export').onclick=async()=>{
   }catch(e){say(e.message)}
   finally{if(current===scene){button.disabled=false;resetExport()}}
 };
-canvas.onwebglcontextlost=e=>{e.preventDefault();program=null;fail('图形设备已重置，请重新打开模型')};
+canvas.onwebglcontextlost=e=>{e.preventDefault();program=null;replaceMesh([]);fail('图形设备已重置，请重新打开模型')};
 new ResizeObserver(draw).observe(canvas);
 </script>
 <script src="director.js"></script>
 <script>
 const director=createDirector({
-  canvas, draw, save, name:()=>baseName,
+  canvas, draw, save, name:()=>baseName, status:say,
   camera:()=>({yaw,pitch,zoom,panX,panY}),
   setCamera:pose=>{
     ({yaw,pitch,zoom,panX,panY}=pose);
