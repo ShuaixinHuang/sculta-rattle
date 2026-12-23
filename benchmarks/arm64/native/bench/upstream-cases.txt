@@ -1,0 +1,4 @@
+box box 40 24 12
+cylinder cyl 5 10 64
+torus_hi torus 8 2 256 128
+torus_md torus 8 2 96 48
