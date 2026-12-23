@@ -1,0 +1,22 @@
+box box 40 24 12
+frustum frustum 40 30 16 10 20
+cylinder cyl 5 10 64
+cone cone 5 0 10 64
+pipe pipe 12 9 30 96
+sphere sphere 5 64 32
+torus torus 8 2 64 32
+revolve revolve 64 8 -12 10 0 6 12
+extrude extrude 4 0 0 3 0 3 2 0 2
+sweep sweep -1 -1 1 -1 1 1 -1 1 -- 0 0 0 0 0 2 0 0 5
+tolerance cyl 10 2 @0.001
+torus_hi torus 8 2 256 128
+sphere_hi sphere 5 256 128
+offset sweep -1 -1 1 -1 1 1 -1 1 -- 0 0 0 1 0 2 0 0 5
+decimals torus 3.14159 0.125 77 31
+torus_md torus 8 2 96 48
+sphere_md sphere 5 96 48
+cylinder_4k cyl 5 10 4096
+cone_1k cone 5 0 10 1024
+pipe_2k pipe 12 9 30 2048
+revolve_1k revolve 1024 8 -12 10 0 6 12
+ring_512x4 torus 8 2 512 4

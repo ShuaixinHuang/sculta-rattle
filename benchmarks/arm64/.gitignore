@@ -1,0 +1,6 @@
+/native/build/
+/meridian/bin/
+/meridian/upstream/
+/meridian/src/horology.rs
+/meridian/src/horology.rt
+__pycache__/
