@@ -621,9 +621,13 @@ Example cylinder engraving with `sculta_compose`:
 
 1. **构图**　选横屏 16:9、竖屏 9:16 或方形 1:1。拖动旋转，按住 Shift 拖动平移，滚轮缩放。
 2. **排镜头**　拖动时间轴，调整构图，点击 **＋ 关键帧** 或 **更新关键帧**。点击菱形可跳转。选择匀速、缓入缓出或硬切。应用运镜会从当前视角重建整段轨道，可撤销。
-3. **保存**　返回工作台或更换模型前，先保存 `.camera.json`。文件只含相机轨道和画幅，能搭配其他模型使用。录制 WebM 时请保持页面可见，实际帧率取决于设备性能。
+3. **定格与回放**　调整构图后选择 1、2 或 3 秒，点击 **插入定格**。后续关键帧自动顺延，金色条纹标出定格区间。总时长不能超过 60 秒。选 **推近特写 → 应用运镜** 可在原时长内完成推近、停留和拉回。点击 **从头** 重新预览。按 Ctrl/⌘ + Z 撤销，按 Ctrl/⌘ + Shift + Z 重做。
+4. **保存与载入**　返回工作台或更换模型前，先保存 `.camera.json`。文件只含相机轨道和画幅。打开模型后，拖入镜头文件或点击 **载入镜头**。载入失败会保留原模型和轨道，成功载入的镜头可撤销。成功更换模型会重置轨道和编辑历史。
+5. **录制**　录制 WebM 时请保持页面可见，实际帧率取决于设备性能。
 
-Open the extracted Studio, select a model and click **Open Director**. For an imported mesh use **导演台** in the viewer. Scrub the 30 fps timeline, adjust the view, then add or update a key. Choose a 1–60 second duration and linear, eased or hard-cut transitions. Presets include orbit, push, pull and rise. Save the camera JSON before changing models or returning to Studio.
+Open the extracted Studio, select a model and click **Open Director**. For an imported mesh use **导演台** in the viewer. Scrub the 30 fps timeline, adjust the view, then add or update a key. Choose a 1–60 second duration and linear, eased or hard-cut transitions. Presets include orbit, push, pull, rise and close-up. **插入定格** inserts a 1, 2 or 3 second hold at the current framing and shifts later keys. **推近特写** fits a push, hold and pullback within the existing duration. Restart with **从头**. Use Ctrl/Cmd + Z to undo or Ctrl/Cmd + Shift + Z to redo.
+
+Save the camera JSON before changing models or returning to Studio. Drop a camera JSON onto the viewer with a model open to load the track. Failed imports leave the current mesh and camera edits intact. Replacing a mesh successfully resets the camera history.
 
 WebM recording runs in real time in browsers with WebGL 2, canvas capture and WebM MediaRecorder support. Output is 1280×720, 720×1280 or 960×960. Camera tracks animate the orthographic view of a static mesh. Mesh exports retain the original coordinates.
 
