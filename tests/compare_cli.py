@@ -18,13 +18,20 @@ CASES = [
     ("revolve", "64", "8", "-12", "10", "0", "6", "12"),
 ]
 
+DENSE_CASES = [
+    ("sphere", "5", "512", "256"),
+    ("torus", "8", "2", "512", "512"),
+    ("pipe", "12", "9", "30", "4096"),
+    ("cyl", "10", "2", "4096"),
+]
+
 def sample(binary, case):
     start = time.perf_counter_ns()
     result = subprocess.run([binary, *case], check=True, capture_output=True, timeout=10)
     return result.stdout, (time.perf_counter_ns() - start) / 1e6
 
-def compare(binaries, rounds):
-    for case in CASES:
+def compare(binaries, rounds, cases=CASES):
+    for case in cases:
         expected = sample(binaries[0], case)[0]
         if not expected or sample(binaries[1], case)[0] != expected:
             raise ValueError(f"{case[0]}: outputs differ or are empty")
@@ -43,7 +50,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binaries", nargs=2)
     parser.add_argument("--rounds", type=int, default=50)
+    parser.add_argument("--dense", action="store_true",
+                        help="compare large OBJ exports instead of the standard CLI suite")
     args = parser.parse_args()
     if args.rounds < 2:
         parser.error("use at least two rounds")
-    compare(args.binaries, args.rounds)
+    compare(args.binaries, args.rounds, DENSE_CASES if args.dense else CASES)
