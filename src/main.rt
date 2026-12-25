@@ -25,15 +25,31 @@ fn corners(width: f64, depth: f64, z: f64) -> [Point; 4] {
 struct Mesh {
     out: io::BufWriter<io::Stdout>,
     next: usize,
+    last_z: Option<u64>,
+    z_suffix: Vec<u8>,
 }
 
 impl Mesh {
     fn new() -> Self {
-        Self { out: io::BufWriter::with_capacity(65536, io::stdout()), next: 1 }
+        Self {
+            out: io::BufWriter::with_capacity(65536, io::stdout()),
+            next: 1,
+            last_z: None,
+            z_suffix: Vec::with_capacity(24),
+        }
     }
 
     fn vertex(&mut self, x: f64, y: f64, z: f64) {
-        writeln!(self.out, "v {} {} {}", x, y, z).unwrap();
+        // Consecutive vertices on a ring share their height. Compare bits
+        // so that -0 and 0 keep their distinct OBJ representations.
+        let key = z.to_bits();
+        if self.last_z != Some(key) {
+            self.z_suffix.clear();
+            writeln!(self.z_suffix, " {}", z).unwrap();
+            self.last_z = Some(key);
+        }
+        write!(self.out, "v {} {}", x, y).unwrap();
+        self.out.write_all(&self.z_suffix).unwrap();
         self.next += 1;
     }
 
@@ -41,8 +57,26 @@ impl Mesh {
         writeln!(self.out, "g {}", name).unwrap();
     }
 
-    fn quad(&mut self, a: usize, b: usize, c: usize, d: usize) {
-        writeln!(self.out, "f {} {} {} {}", a,b,c,d).unwrap();
+    // Encode a triangle or quad backwards to write one complete OBJ record.
+    // A 64-bit index has at most 20 decimal digits, plus one separator.
+    fn face(&mut self, indices: &[usize]) {
+        debug_assert!(indices.len() == 3 || indices.len() == 4);
+        let mut line = [b' '; 1 + 4 * 21 + 1];
+        let mut pos = line.len() - 1;
+        line[pos] = b'\n';
+        for &index in indices.iter().rev() {
+            let mut value = index;
+            loop {
+                pos -= 1;
+                line[pos] = b'0' + (value % 10) as u8;
+                value /= 10;
+                if value == 0 { break; }
+            }
+            pos -= 1;
+        }
+        pos -= 1;
+        line[pos] = b'f';
+        self.out.write_all(&line[pos..]).unwrap();
     }
 
     // Each directed half-edge on a shared ring is reversed by its twin.
@@ -50,11 +84,11 @@ impl Mesh {
         for i in 0..n {
             let q = (i+1) % n;
             if lower_pole {
-                writeln!(self.out, "f {} {} {}", a, b+q, b+i).unwrap();
+                self.face(&[a, b+q, b+i]);
             } else if upper_pole {
-                writeln!(self.out, "f {} {} {}", a+i, a+q, b).unwrap();
+                self.face(&[a+i, a+q, b]);
             } else {
-                self.quad(a+i, a+q, b+q, b+i);
+                self.face(&[a+i, a+q, b+q, b+i]);
             }
         }
     }
@@ -86,7 +120,7 @@ fn solid(bottom_x: f64, bottom_y: f64, top_x: f64, top_y: f64, height: f64) {
         ("right", 2, 3, 7, 6),
     ] {
         mesh.group(name);
-        mesh.quad(a,b,c,d);
+        mesh.face(&[a, b, c, d]);
     }
     mesh.finish();
 }
@@ -96,7 +130,7 @@ fn solid(bottom_x: f64, bottom_y: f64, top_x: f64, top_y: f64, height: f64) {
 fn spin(profile: &[(f64, f64)], n: usize, closed: bool) {
     budget(profile.len(), n);
     let mut mesh = Mesh::new();
-    let mut starts = Vec::new();
+    let mut starts = Vec::with_capacity(profile.len());
     let mut circle = Vec::with_capacity(n);
     for i in 0..n {
         let a = std::f64::consts::TAU * i as f64 / n as f64;
@@ -193,11 +227,11 @@ fn sweep(args: &[String]) {
     }
     let top = (path.len()-1)*n+1;
     mesh.group("bottom");
-    for i in 1..n-1 { writeln!(mesh.out,"f 1 {} {}",i+2,i+1).unwrap(); }
+    for i in 1..n-1 { mesh.face(&[1, i+2, i+1]); }
     mesh.group("side");
     for a in (1..top).step_by(n) { mesh.bridge(a,a+n,n,false,false); }
     mesh.group("top");
-    for i in 1..n-1 { writeln!(mesh.out,"f {} {} {}",top,top+i,top+i+1).unwrap(); }
+    for i in 1..n-1 { mesh.face(&[top, top+i, top+i+1]); }
     mesh.finish();
 }
 
