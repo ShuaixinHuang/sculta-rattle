@@ -292,7 +292,7 @@ def obj_lines(stream):
 
 
 def read_obj(stream, limit):
-    coords, indices = array("d"), array("q")
+    coords, indices, quads = array("d"), array("q"), array("q")
     for index, line in enumerate(obj_lines(stream)):
         if index == 0:
             line = line.removeprefix(b"\xef\xbb\xbf")
@@ -319,11 +319,32 @@ def read_obj(stream, limit):
                 raise ValueError("Invalid OBJ vertex index")
             indices.extend(face[:3])
             if len(face)==4:
+                quads.append(len(indices)//3-1)
                 indices.extend((face[0],face[2],face[3]))
     if not indices:
         raise ValueError("Empty OBJ")
-    return (np.frombuffer(coords,dtype=np.float64).reshape(-1,3),
-            np.frombuffer(indices,dtype=np.int64).reshape(-1,3))
+    vertices = np.frombuffer(coords,dtype=np.float64).reshape(-1,3)
+    triangles = np.frombuffer(indices,dtype=np.int64).reshape(-1,3)
+    starts = np.frombuffer(quads,dtype=np.int64)
+    # A fan is valid for convex quads, but a reflex corner can make it cover
+    # area outside the face. Check clear planar concavity in bounded batches;
+    # leave degenerate and nonplanar faces to the existing mesh handling.
+    for offset in range(0,len(starts),32768):
+        batch = starts[offset:offset+32768]
+        ids = np.column_stack((triangles[batch],triangles[batch+1,2]))
+        points = vertices[ids]
+        edges = np.roll(points,-1,axis=1)-points
+        scale = np.max(np.abs(edges),axis=(1,2))
+        edges /= np.where(scale>0,scale,1)[:,None,None]
+        turns = np.cross(edges,np.roll(edges,-1,axis=1))
+        normal = turns[:,0]+turns[:,2]
+        normal_length = np.linalg.norm(normal,axis=1)
+        planar = np.abs(np.einsum("ij,ij->i",edges[:,0],turns[:,1])) <= 1e-12
+        signed_turns = np.einsum("ijk,ik->ij",turns,normal)
+        tolerance = 1e-12*normal_length*np.max(np.linalg.norm(turns,axis=2),axis=1)
+        if np.any(planar & np.any(signed_turns < -tolerance[:,None],axis=1)):
+            raise ValueError("Expected triangles or convex quads")
+    return vertices, triangles
 
 
 class Inspection(BaseModel):

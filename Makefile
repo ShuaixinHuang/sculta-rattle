@@ -104,5 +104,6 @@ mcp: $(BIN)
 
 mcp-test: $(BIN)
 	python3 tests/inspection_cache.py
+	python3 tests/obj_quads.py
 	python3 tests/mcp_stdio.py
 	python3 tests/assembly_motion.py
