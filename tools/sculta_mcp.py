@@ -329,8 +329,10 @@ def read_obj(stream, limit):
     # A fan is valid for convex quads, but a reflex corner can make it cover
     # area outside the face. Check clear planar concavity in bounded batches;
     # leave degenerate and nonplanar faces to the existing mesh handling.
-    for offset in range(0,len(starts),32768):
-        batch = starts[offset:offset+32768]
+    # Bound temporary quad coordinates, edges and cross products during inspection.
+    batch_size = 8192
+    for offset in range(0,len(starts),batch_size):
+        batch = starts[offset:offset+batch_size]
         ids = np.column_stack((triangles[batch],triangles[batch+1,2]))
         points = vertices[ids]
         edges = np.roll(points,-1,axis=1)-points
