@@ -378,17 +378,27 @@ def edge_counts(triangles, vertex_count):
     keys = np.empty((3,len(triangles)), dtype=np.int64)
     for i in range(3):
         a, b = triangles[:,i], triangles[:,(i+1)%3]
-        keys[i] = 2*(np.minimum(a,b)*vertex_count + np.maximum(a,b)) + (a<b)
+        row = keys[i]
+        np.minimum(a, b, out=row)
+        row *= vertex_count
+        row += np.maximum(a, b)
+        row *= 2
+        row += a < b
     keys = keys.ravel()
     keys.sort()
-    direction = (keys & 1).astype(np.uint8)
+    # Remember identical directed neighbors before dropping the direction bit.
+    same_direction = keys[1:] == keys[:-1]
     keys >>= 1
-    starts = np.r_[0, np.flatnonzero(keys[1:] != keys[:-1])+1]
-    counts = np.diff(np.r_[starts, len(keys)])
-    pairs = starts[counts == 2]
-    return (int(np.count_nonzero(counts == 1)),
-            int(np.count_nonzero(counts > 2)),
-            int(np.count_nonzero(direction[pairs] == direction[pairs+1])))
+    # Mark the first occurrence of each undirected edge and a final sentinel.
+    # Adjacent starts mean a boundary. Otherwise the next start distinguishes
+    # pairs from runs of three or more, without per-edge int64 index arrays.
+    starts = np.ones(len(keys) + 1, dtype=bool)
+    np.not_equal(keys[1:], keys[:-1], out=starts[1:-1])
+    boundary = np.count_nonzero(starts[:-1] & starts[1:])
+    shared = starts[:-2] & ~starts[1:-1]
+    nonmanifold = np.count_nonzero(shared & ~starts[2:])
+    winding = np.count_nonzero(shared & starts[2:] & same_direction)
+    return int(boundary), int(nonmanifold), int(winding)
 
 
 # Only small reports live across calls. Never retain model bytes or mesh arrays.

@@ -1,5 +1,7 @@
 """Exercise inspection reuse without building the CLI."""
 # SPDX-License-Identifier: GPL-3.0-or-later
+from collections import defaultdict
+from itertools import product
 import os
 from pathlib import Path
 import sys
@@ -7,12 +9,38 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
+import numpy as np
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 import sculta_mcp as mcp
 
 
 def triangle(width):
     return f"v 0 0 0\nv {width} 0 0\nv 0 1 0\nf 1 2 3\n".encode()
+
+
+class InspectionEdgesTest(unittest.TestCase):
+    def test_edge_runs(self):
+        # Include self-edges, reversed pairs, conflicts and longer runs.
+        for indices in product(range(3), repeat=6):
+            faces = np.array(indices, dtype=np.int64).reshape(2, 3)
+            incidence = defaultdict(list)
+            for face in faces.tolist():
+                for a, b in zip(face, face[1:] + face[:1]):
+                    incidence[min(a, b), max(a, b)].append(a < b)
+            expected = (
+                sum(len(v) == 1 for v in incidence.values()),
+                sum(len(v) > 2 for v in incidence.values()),
+                sum(len(v) == 2 and v[0] == v[1] for v in incidence.values()),
+            )
+            self.assertEqual(mcp.edge_counts(faces, 3), expected, indices)
+
+    def test_wide_indices_and_mixed_incidence(self):
+        faces = np.array([[0, 1, 2], [0, 1, 3], [1, 0, 1499999],
+                          [2, 0, 1499998]], dtype=np.int64)
+        original = faces.copy()
+        self.assertEqual(mcp.edge_counts(faces, 1500000), (7, 1, 1))
+        np.testing.assert_array_equal(faces, original)
 
 
 class InspectionCacheTest(unittest.TestCase):
