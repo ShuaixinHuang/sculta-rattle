@@ -118,6 +118,30 @@ class RotationalGeometry(unittest.TestCase):
             result = run("cyl",10,2,value)
             self.assertEqual((result.returncode,result.stdout),(2,""))
 
+    def test_obj_ring_heights(self):
+        result = run("revolve", 6, 1, "-123.0625", 2, "-0", 3, "0.125")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        heights = [line.rsplit(" ", 1)[1] for line in result.stdout.splitlines()
+                   if line.startswith("v ")]
+        # Each end includes one pole in addition to the six ring vertices.
+        self.assertEqual(heights, ["-123.0625"] * 7 + ["-0"] * 6 + ["0.125"] * 7)
+
+    def test_obj_face_digits_and_seams(self):
+        # Check exact decimal output across digit boundaries and both seam wraps.
+        n = 2501
+        result = run("pipe", 3, 2, 4, n)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        faces = [line for line in result.stdout.splitlines() if line.startswith("f ")]
+        self.assertEqual(len(faces), 4*n)
+        for ring in range(4):
+            lower, upper = ring*n + 1, (ring+1)%4*n + 1
+            for i in range(n):
+                j = (i+1) % n
+                self.assertEqual(faces[ring*n+i], f"f {lower+i} {lower+j} {upper+j} {upper+i}")
+        result = run("cone", 2, 0, 4, 1000)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.splitlines()[-2:], ["f 1000 1001 1002", "f 1001 2 1002"])
+
     def test_cone_tip_requires_an_explicit_zero(self):
         for ends in [(0, 2), (2, 0)]:
             tip = run("cone", *ends, 4, 6)
