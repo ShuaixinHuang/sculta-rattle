@@ -1,6 +1,7 @@
 """Exercise inspection reuse without building the CLI."""
 # SPDX-License-Identifier: GPL-3.0-or-later
 from collections import defaultdict
+from io import BytesIO
 from itertools import product
 import os
 from pathlib import Path
@@ -10,8 +11,10 @@ import unittest
 from unittest.mock import patch
 
 import numpy as np
+from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+import mesh_ops
 import sculta_mcp as mcp
 
 
@@ -64,6 +67,42 @@ class InspectionGeometryTest(unittest.TestCase):
         self.assertEqual(mcp.render_views(tiny, faces, 128), expected)
         with self.assertRaisesRegex(ValueError, "No visible geometry"):
             mcp.render_views(np.zeros_like(points), faces, 128)
+
+    def test_preview_only_uses_referenced_vertices(self):
+        points = np.full((65538, 3), 1e15)
+        ids = np.array([65537, 2, 42, 9])
+        points[ids] = [[0, 0, 0], [2, 0, 1], [0, 1, 0], [2, 1, 1]]
+        faces = np.array([[0, 1, 2], [2, 1, 3]])
+        sparse = ids[faces]
+        points.setflags(write=False)
+        sparse.setflags(write=False)
+        expected = mcp.render_views(points[ids], faces, 128)
+        self.assertEqual(mcp.render_views(points, sparse, 128), expected)
+
+    @patch.object(mesh_ops, "_FACE_BATCH", 1)
+    def test_preview_depth_and_ties_across_batches(self):
+        # The sloped face passes through the flat face at the center pixel.
+        points = np.array([[-1,-1,0], [1,-1,0], [0,1,0],
+                           [-1,-1,-1], [1,-1,1], [0,1,0]], dtype=float)
+        faces = np.array([[0,1,2], [3,4,5]])
+
+        def top_row(order):
+            with Image.open(BytesIO(mcp.render_views(points, order, 128))) as image:
+                return [image.getpixel((x, 192)) for x in (58, 64, 70)]
+
+        flat, tie, slope = top_row(faces)
+        self.assertNotEqual(flat, slope)
+        self.assertEqual(tie, flat)
+        self.assertEqual(top_row(faces[::-1]), [flat, slope, slope])
+
+    @patch.object(mesh_ops, "_FACE_BATCH", 128)
+    def test_preview_checks_whole_view_budget_before_rasterizing(self):
+        points = np.array([[-1,0,-1], [1,0,-1], [0,0,1]], dtype=float)
+        faces = np.tile([0,1,2], (512, 1))
+        with patch.object(mesh_ops, "rasterize") as draw:
+            with self.assertRaisesRegex(ValueError, "Excessive overlap"):
+                mcp.render_views(points, faces, 768)
+            draw.assert_not_called()
 
     def test_sparse_indices_and_degenerate_last_face(self):
         points = np.full((65538, 3), 1e9)
