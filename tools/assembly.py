@@ -60,30 +60,38 @@ def place(parts, load):
     return placed
 
 
-def check_pairs(placed, tolerance):
-    """Use bounds only for rejection. Check positive volume before contact."""
-    rows = []
-    for (a, first), (b, second) in combinations(placed.items(), 2):
-        p, q = first["bounds"], second["bounds"]
-        separation = np.maximum(p[0]-q[1], q[0]-p[1])
-        volume = 0.0
-        state = "separate"
-        if np.all(separation <= tolerance):
-            left, right = first["solid"], second["solid"]
-            if np.all(separation < 0):
-                shared = left ^ right
-                if shared.status() != md.Error.NoError:
-                    raise ValueError(f"Intersection failed for {a} and {b}")
-                if not shared.is_empty():
-                    volume = shared.volume()
-                    if not math.isfinite(volume) or volume < 0:
-                        raise ValueError("Unexpected intersection volume")
+def check_pair(a, first, b, second, tolerance):
+    """Return the pair report and, for interference, the local geometry for diagnostics."""
+    p, q = first["bounds"], second["bounds"]
+    lo, hi = np.maximum(p[0], q[0]), np.minimum(p[1], q[1])
+    row = dict(first=a, second=b, status="separate", overlap_volume=0.0)
+    if np.any(lo-hi > tolerance):
+        return row, None
+    left, right = first["solid"], second["solid"]
+    if np.all(lo < hi):
+        # Large world coordinates can make the Boolean tolerance exceed
+        # the penetration depth. Center on the possible overlap itself.
+        origin = (lo + hi) * 0.5
+        shift = (-origin).tolist()
+        left, right = left.translate(shift), right.translate(shift)
+        shared = left ^ right
+        if shared.status() != md.Error.NoError:
+            raise ValueError(f"Intersection failed for {a} and {b}")
+        if not shared.is_empty():
+            volume = shared.volume()
+            if not math.isfinite(volume) or volume < 0:
+                raise ValueError("Unexpected intersection volume")
             if volume > 0:
-                state = "interference"
-            elif left.min_gap(right, max(2*tolerance, 1e-7)) <= tolerance:
-                state = "contact"
-        rows.append(dict(first=a, second=b, status=state, overlap_volume=volume))
-    return rows
+                row.update(status="interference", overlap_volume=volume)
+                return row, (origin, left, right, shared)
+    if left.min_gap(right, max(2*tolerance, 1e-7)) <= tolerance:
+        row["status"] = "contact"
+    return row, None
+
+
+def check_pairs(placed, tolerance):
+    return [check_pair(a, first, b, second, tolerance)[0]
+            for (a, first), (b, second) in combinations(placed.items(), 2)]
 
 
 def layout(placed, axis, gap):
