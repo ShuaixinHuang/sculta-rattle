@@ -5,7 +5,10 @@ from zipfile import ZipFile, ZipInfo, ZIP_DEFLATED
 
 with ZipFile('build/Sculta-Gear.zip') as gear:
     files = {name: gear.read(name) for name in gear.namelist()}
-samples = {Path(k).stem: v.decode() for k, v in files.items() if k.endswith('.obj')}
+# The viewer splits records and removes material directives on LF boundaries.
+# Normalize embedded samples from Windows builds, keeping the originals intact.
+samples = {Path(k).stem: v.decode().replace('\r\n', '\n')
+           for k, v in files.items() if k.endswith('.obj')}
 if len(samples) != 9:
     raise ValueError('Expected nine poses')
 html = Path('studio/index.html').read_text(encoding='utf8')

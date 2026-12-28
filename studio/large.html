@@ -131,7 +131,10 @@ function readMesh(){
           else{
             if(!/^data:application\/(octet-stream|gltf-buffer);base64,/i.test(uri))
               fail('请使用内嵌数据的 glTF 或 GLB');
-            data=Uint8Array.from(atob(uri.slice(uri.indexOf(',')+1)),ch=>ch.charCodeAt(0));
+            // Avoid materializing a temporary array of characters for large buffers.
+            const decoded=atob(uri.slice(uri.indexOf(',')+1));
+            data=new Uint8Array(decoded.length);
+            for(let j=0;j<decoded.length;j++)data[j]=decoded.charCodeAt(j);
           }
           if(!natural(byteLength)||byteLength>data.length)fail('glTF 缓冲区不完整');
           return new DataView(data.buffer,data.byteOffset,byteLength);
@@ -219,13 +222,17 @@ function readMesh(){
           await flush();
         }
       }else{
+        function before(text,delimiter){
+          const at=text.indexOf(delimiter);
+          return at<0?text:text.slice(0,at);
+        }
         const index=token=>{
           if(ply||off){
             const id=integer(token);
             if(id>=vertices)fail('面索引超出范围');
             return id;
           }
-          const raw=Number(token.split('/',1)[0]);
+          const raw=Number(before(token,'/'));
           const i=raw<0?vertices+raw:raw-1;
           if(!Number.isInteger(i)||i<0||i>=vertices)fail('OBJ 面索引超出范围');
           return i;
@@ -363,7 +370,7 @@ function readMesh(){
           tail=end<file.size?lines.pop():'';
           if(tail.length>1048576)fail('OBJ 单行过长');
           for(const raw of lines){
-            const line=raw.split('#',1)[0].trim();
+            const line=before(raw,'#').trim();
             if(!line)continue;
             if(!ply&&!off&&!/^[vf]\s/.test(line))continue;
             const a=line.split(/\s+/);
