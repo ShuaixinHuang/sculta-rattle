@@ -103,6 +103,7 @@ mcp: $(BIN)
 	@python3 tools/sculta_mcp.py
 
 mcp-test: $(BIN)
+	python3 tests/stl_export.py
 	python3 tests/inspection_cache.py
 	python3 tests/obj_quads.py
 	python3 tests/mcp_stdio.py

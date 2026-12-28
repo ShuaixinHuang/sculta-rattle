@@ -122,7 +122,8 @@ with TemporaryDirectory() as tmp, sync_playwright() as pw:
             upload('unused.obj', b'v 0 0 0\nv 2 0 0\nv 0 3 0\nv 999 999 999\nf 1 2 3',
                    '1 三角面 · 2 × 3 × 0')
             assert page.evaluate("scene.center.join(',') === '1,1.5,0'")
-        upload('quad.obj', b'v 0 0 0\nv 2 0 0\nv 2 2 0\nv 0 2 0\nf -4/1 -3/2 -2/3 -1/4', '2 三角面')
+        upload('quad.obj', b'# square\nv 0 0 0\nv 2 0 0\nv 2 2 0\nv 0 2 0\n'
+               b'f -4/1 -3/2 -2/3 -1/4 # ignored / 99', '2 三角面')
         assert page.evaluate("""() => {
             draw();
             return new Promise(resolve => requestAnimationFrame(() => {
@@ -222,19 +223,24 @@ with TemporaryDirectory() as tmp, sync_playwright() as pw:
         upload('bad.obj', b'v 0 0 0\nf 1 2 3', '索引')
         upload('bad.stl', bytes(80), '不完整')
         tri = struct.pack('<12fH', 0,0,1, 0,0,0, 1,0,0, 0,1,0, 0)
-        upload('mesh.stl', bytes(80)+struct.pack('<I', 33000)+tri*33000, '33,000 三角面')
+        large_mesh = bytes(80)+struct.pack('<I', 33000)+tri*33000
+        upload('mesh.stl', large_mesh, '33,000 三角面')
         assert page.evaluate('parts.length') == 2
         with page.expect_download() as blocks:
             page.click('#export')
-        assert blocks.value.path().read_bytes()==bytes(80)+struct.pack('<I',33000)+tri*33000
+        assert blocks.value.path().read_bytes() == large_mesh
         binary = convert('bply')
         head, data = binary.split(b'end_header\n',1)
         assert b'format binary_little_endian 1.0' in head and len(data)==33000*49
         assert struct.unpack_from('<Biii',data,len(data)-13)==(3,98997,98998,98999)
         upload('blocks.ply',binary,'blocks.ply · 33,000 三角面')
-        assert convert('stl') == bytes(80)+struct.pack('<I',33000)+tri*33000
+        assert convert('stl') == large_mesh
         upload('blocks.off', convert('off'), 'blocks.off · 33,000 三角面')
-        assert convert('stl') == bytes(80)+struct.pack('<I',33000)+tri*33000
+        assert convert('stl') == large_mesh
+        # The embedded buffer spans two worker uploads and exceeds 1 MiB.
+        upload('blocks.gltf', convert('gltf'), 'blocks.gltf · 33,000 三角面')
+        assert page.evaluate('parts.length') == 2
+        assert convert('stl') == large_mesh
         upload('mesh.obj', b'v 0 0 0\nv 1 0 0\nv 0 1 0\n'+b'f 1 2 3\n'*140000, '140,000 三角面')
         assert page.evaluate('parts.length') == 5
         page.click('#fit')

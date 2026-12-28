@@ -60,33 +60,46 @@ class ModelResult(BaseModel):
     bytes: int
 
 
+_STL_RECORD = np.dtype([("normal", "<f4", 3), ("corners", "<f4", (3, 3)), ("attribute", "<u2")])
+
+
 def stl_points(vertices):
     # STL has no indices. Its float32 coordinates must distinguish each vertex.
     with np.errstate(over="ignore"):
-        points = np.asarray(vertices, dtype=np.float32).astype(np.float64)
-    if not np.isfinite(points).all() or len(np.unique(points, axis=0)) != len(points):
+        xyz = np.array(vertices, dtype=np.float32, order="C", copy=True)
+    points = xyz.astype(np.float64)
+    # Compare 12-byte keys as in read_stl. Normalize signed zeros only in
+    # the scratch copy so the serialized positions keep their original bits.
+    xyz[xyz == 0] = 0
+    if not np.isfinite(xyz).all() or len(np.unique(xyz.view("V12"))) != len(points):
         raise ValueError("STL precision loses vertex coordinates. Move closer to origin or use OBJ.")
     return points
 
 
 def binary_stl(vertices, faces, count, *, checked=False):
-    if not checked:
-        vertices = stl_points(vertices).tolist()
-    data = bytearray(84 + count * 50)
+    points = np.asarray(vertices, dtype=np.float64) if checked else stl_points(vertices)
+    if not isinstance(faces, np.ndarray) or faces.ndim != 2 or faces.shape[1] != 3:
+        # CLI primitives can mix triangles and quads. Keep their fan order.
+        faces = np.fromiter(((f[0], f[i], f[i+1]) for f in faces
+                             for i in range(1, len(f)-1)), dtype=(np.int64, 3))
+    if len(faces) != count:
+        raise ValueError("STL triangle count mismatch")
+    data = bytearray(84 + count * _STL_RECORD.itemsize)
     struct.pack_into("<I", data, 80, count)
-    offset = 84
-    for face in faces:
-        a = vertices[face[0]]
-        for i in range(1, len(face)-1):
-            b, c = vertices[face[i]], vertices[face[i+1]]
-            x, y, z = (q-p for p, q in zip(a, b))
-            u, v, w = (q-p for p, q in zip(a, c))
-            n = (y*w-z*v, z*u-x*w, x*v-y*u)
-            length = math.hypot(*n)
-            if not length:
-                raise ValueError("Degenerate triangle at STL precision. Use OBJ.")
-            struct.pack_into("<12fH", data, offset, *(t/length for t in n), *a, *b, *c, 0)
-            offset += 50
+    records = np.frombuffer(data, dtype=_STL_RECORD, offset=84)
+    # Compute normals in float64 from the rounded positions. Limit temporary
+    # arrays to one batch and write directly into the zeroed output buffer.
+    batch_size = 16384
+    for start in range(0, count, batch_size):
+        batch = slice(start, start + batch_size)
+        corners = points[faces[batch]]
+        a, b, c = corners.transpose(1, 0, 2)
+        normals = np.cross(b-a, c-a)
+        lengths = np.linalg.norm(normals, axis=1)
+        if np.any(lengths == 0):
+            raise ValueError("Degenerate triangle at STL precision. Use OBJ.")
+        records["normal"][batch] = normals / lengths[:, None]
+        records["corners"][batch] = corners
     return data
 
 
@@ -112,7 +125,7 @@ def generate(shape, fmt, *args):
     vertices, faces, raw = geometry(shape,*args)
     data = raw
     if fmt == "stl":
-        vertices = stl_points(vertices).tolist()
+        vertices = stl_points(vertices)
         data = binary_stl(vertices,faces,sum(len(f)-2 for f in faces),checked=True)
     return save(shape,fmt,vertices,faces,data)
 
@@ -134,11 +147,20 @@ def write_output(prefix, suffix, data):
 
 
 def save(shape,fmt,vertices,faces,data):
-    triangles = sum(len(f)-2 for f in faces)
-    dimensions = [max(axis)-min(axis) for axis in zip(*vertices)]
+    triangles = (len(faces)*(faces.shape[1]-2) if isinstance(faces, np.ndarray)
+                 else sum(len(f)-2 for f in faces))
+    dimensions = np.ptp(vertices, axis=0).tolist()
     filename = write_output(shape,fmt,data)
     return ModelResult(path=filename, format=fmt, dimensions_xyz=dimensions, vertices=len(vertices),
                 faces=len(faces), triangles=triangles, bytes=len(data))
+
+
+def encode_mesh(fmt, points, triangles):
+    """Encode a validated triangle mesh, already rounded for STL output."""
+    if fmt == "stl":
+        return binary_stl(points, triangles, len(triangles), checked=True)
+    return ("".join(f"v {x} {y} {z}\n" for x,y,z in points.tolist())
+            + "".join(f"f {a+1} {b+1} {c+1}\n" for a,b,c in triangles.tolist())).encode()
 
 
 @server.tool()
@@ -229,7 +251,8 @@ def model_path(name, limit, analysis):
     path = OUTPUT / name
     max_bytes = 16*1024**2
     if path.suffix.lower() == ".stl":
-        max_bytes = 84 + 50*limit if analysis else min(max_bytes, 84 + 50*limit)
+        stl_limit = 84 + _STL_RECORD.itemsize * limit
+        max_bytes = stl_limit if analysis else min(max_bytes, stl_limit)
     if path.is_symlink() or not path.is_file():
         raise ValueError(f"Expected a regular model file up to {max_bytes} bytes")
     size = path.stat().st_size
@@ -261,10 +284,9 @@ def read_stl(raw, limit):
     count = struct.unpack_from("<I",raw,80)[0]
     if not 1 <= count <= limit:
         raise ValueError(f"Expected 1 to {limit} triangles within the file limit")
-    records = np.dtype([("normal","<3f4"),("corners","<9f4"),("attribute","<u2")])
-    if len(raw) != 84 + 50*count:
+    if len(raw) != 84 + _STL_RECORD.itemsize*count:
         raise ValueError("Invalid binary STL length")
-    data = np.frombuffer(raw, dtype=records, offset=84)
+    data = np.frombuffer(raw, dtype=_STL_RECORD, offset=84)
     xyz = data["corners"].copy().reshape(-1,3)
     del data, raw
     if not np.isfinite(xyz).all() or np.max(np.abs(xyz)) > 1e15:
@@ -781,17 +803,13 @@ def sculta_compose(steps: Annotated[list[Part], Field(min_length=1,max_length=64
         if feature and result.volume() == before:
             raise ValueError("Feature had no effect. Check the surface position and direction")
     mesh = result.to_mesh64()
-    vertices = mesh.vert_properties[:,:3].tolist()
-    faces = mesh.tri_verts.tolist()
-    if format == "obj":
-        data = ("".join(f"v {x} {y} {z}\n" for x,y,z in vertices)
-                + "".join(f"f {a+1} {b+1} {c+1}\n" for a,b,c in faces)).encode()
-    else:
+    vertices = mesh.vert_properties[:, :3]
+    faces = np.asarray(mesh.tri_verts, dtype=np.int64)
+    if format == "stl":
         # Report the geometry written to disk, including float32 rounding.
-        rounded = stl_points(vertices)
-        result = validate_mesh(rounded, np.asarray(faces, dtype=np.int64))
-        vertices = rounded.tolist()
-        data = binary_stl(vertices,faces,len(faces),checked=True)
+        vertices = stl_points(vertices)
+        result = validate_mesh(vertices, faces)
+    data = encode_mesh(format, vertices, faces)
     saved = save("assembly",format,vertices,faces,data)
     return PartResult(**saved.model_dump(), volume=result.volume())
 
@@ -933,15 +951,10 @@ def save_processed(name, fmt, p, f, original_count, patches=0, source=None, limi
         change = abs(solid.volume()/source.volume()-1)
         if change > limit:
             raise ValueError(f"Volume change {change:.3%} exceeds {limit:.3%}. Increase target_triangles.")
-    v, faces = p.tolist(), f.tolist()
-    if fmt == "obj":
-        data = ("".join(f"v {x} {y} {z}\n" for x,y,z in v)
-                + "".join(f"f {a+1} {b+1} {c+1}\n" for a,b,c in faces)).encode()
-    else:
-        data = binary_stl(v, faces, len(faces), checked=True)
+    data = encode_mesh(fmt, p, f)
     if fmt == "obj" and len(data) > 16*1024**2:
         raise ValueError("Output exceeds the inspection limit. Choose STL or reduce triangle count.")
-    result = save(name, fmt, v, faces, data)
+    result = save(name, fmt, p, f, data)
     return ProcessResult(**result.model_dump(), original_triangles=original_count,
                          added_patch_triangles=patches, volume=solid.volume(),
                          relative_volume_change=change)
@@ -1082,7 +1095,7 @@ def encode_plate(solid):
     checked = validate_mesh(points, faces)
     if not math.isclose(checked.volume(), solid.volume(), rel_tol=1e-5):
         raise ValueError("Plate volume changed at STL precision")
-    return {"stl":binary_stl(points.tolist(), faces.tolist(), len(faces), checked=True),
+    return {"stl":encode_mesh("stl", points, faces),
             "3mf":three_mf.package(points, faces)}, checked.volume()
 
 
