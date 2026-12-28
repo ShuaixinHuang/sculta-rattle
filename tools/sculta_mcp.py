@@ -537,7 +537,9 @@ def inspect_mesh(filename, points, tri):
     area = 0.0
     degenerate = 0
     for normals in triangle_normals(points, tri):
-        lengths = np.linalg.norm(normals, axis=1)
+        # Squaring a small nonzero cross product can underflow to zero.
+        x, y, z = normals.T
+        lengths = np.hypot(np.hypot(x, y), z)
         degenerate += int(np.count_nonzero(lengths == 0))
         area += float(lengths.sum()) / 2
     issues = [name for name, count in (

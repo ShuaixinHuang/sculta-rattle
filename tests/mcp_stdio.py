@@ -294,6 +294,22 @@ async def exercise(folder):
         assert measured.content[1].mimeType == "image/png"
         assert measured.structuredContent == await inspect(Path(fixed["path"]).name, expected_xyz=[1,1,1])
 
+        # At either coordinate limit the endpoints are exact, but their midpoint is not.
+        side = 0.125
+        previews = []
+        for i, lo in enumerate((0., 1e15-side, -1e15)):
+            hi = lo + side
+            square = folder / f"square-{i}.obj"
+            corners = [(lo,lo), (hi,lo), (hi,hi), (lo,hi)]
+            square.write_text("".join(f"v {x:.3f} {y:.3f} {lo:.3f}\n" for x,y in corners) + "f 1 2 3 4\n")
+            reply = await invoke("render", filename=square.name, view_size=128, inspect=True)
+            assert reply.structuredContent["dimensions_xyz"] == [side, side, 0]
+            assert reply.structuredContent["surface_area"] == side**2
+            with Image.open(BytesIO(base64.b64decode(reply.content[1].data))) as view:
+                assert view.getpixel((64, 192)) != (15, 34, 46)  # Center of the top view.
+                previews.append(view.tobytes())
+        assert previews[0] == previews[1] == previews[2]
+
         import numpy as np
         n = 500
         y, x = np.mgrid[:n+1, :n+1]

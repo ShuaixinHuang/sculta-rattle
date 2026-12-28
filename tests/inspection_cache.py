@@ -44,6 +44,27 @@ class InspectionEdgesTest(unittest.TestCase):
 
 
 class InspectionGeometryTest(unittest.TestCase):
+    def test_small_area_and_true_degeneracy(self):
+        # The cross product is representable, but squaring its components
+        # underflows. Only the triangle with a repeated corner is degenerate.
+        side = 1e-90
+        points = np.array([[0., 0., 0.], [side, 0., side], [0., side, side]])
+        faces = np.array([[0, 1, 2], [0, 1, 1]], dtype=np.int64)
+        report = mcp.inspect_mesh("tiny.obj", points, faces)
+        self.assertEqual(report.degenerate_triangles, 1)
+        np.testing.assert_allclose(report.surface_area, 3**0.5 * side**2 / 2,
+                                   rtol=1e-14, atol=0)
+
+    def test_preview_at_tiny_scale(self):
+        points = np.array([[0., 0., 0.], [1., 0., 0.], [0., 1., 0.], [1., 1., 0.]])
+        faces = np.array([[0, 1, 2], [2, 1, 3]], dtype=np.int64)
+        expected = mcp.render_views(points, faces, 128)
+        tiny = points * 1e-180
+        tiny.setflags(write=False)
+        self.assertEqual(mcp.render_views(tiny, faces, 128), expected)
+        with self.assertRaisesRegex(ValueError, "No visible geometry"):
+            mcp.render_views(np.zeros_like(points), faces, 128)
+
     def test_sparse_indices_and_degenerate_last_face(self):
         points = np.full((65538, 3), 1e9)
         points[1] = -1e9
