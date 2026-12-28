@@ -21,6 +21,35 @@ def record(a, b, c):
     return struct.pack("<12fH", *(t/length for t in normal), *a, *b, *c, 0)
 
 
+class STLImportTest(unittest.TestCase):
+    def check_import(self, corners):
+        # Build records independently of the exporter. All fixture coordinates
+        # are exactly representable as float32, including the adjacent values.
+        count = len(corners) // 3
+        raw = bytearray(80) + struct.pack("<I", count)
+        for i in range(count):
+            a, b, c = corners[3*i:3*i+3]
+            raw.extend(struct.pack("<12x9fH", *a, *b, *c, i))
+        index = {}
+        ids = [index.setdefault(point, len(index)) for point in corners]
+        vertices, faces = mcp.read_stl(raw, count)
+        self.assertEqual(vertices.dtype, np.float64)
+        self.assertEqual(faces.dtype, np.int64)
+        self.assertTrue(vertices.flags.c_contiguous and faces.flags.c_contiguous)
+        np.testing.assert_array_equal(vertices, list(index))
+        np.testing.assert_array_equal(faces, np.array(ids).reshape(count, 3))
+        self.assertFalse(np.signbit(vertices[vertices == 0]).any())
+
+    def test_first_seen_order_and_exact_triples(self):
+        self.check_import([(1, -0., 4), (-1, 0, 4), (1, 0, 3),
+                           (1, 2, 4), (1, 0, 4), (1 + 2**-23, 0, 4),
+                           (1, -0., 3), (-1, 0, 4), (1, 2, 4)])
+
+    def test_all_unique_and_single_vertex(self):
+        self.check_import([(i % 3, -i, i % 7) for i in range(3*257)])
+        self.check_import([(-0., -2, 1)] * (3*257))
+
+
 class STLExportTest(unittest.TestCase):
     def test_mixed_faces_and_rounded_normals(self):
         points = [(-0.0, 0, 0), (1.1, 0, 0), (1.1, 2, 0), (0, 2, 0), (1, 1, 0.75)]

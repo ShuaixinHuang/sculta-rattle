@@ -291,14 +291,37 @@ def read_stl(raw, limit):
     del data, raw
     if not np.isfinite(xyz).all() or np.max(np.abs(xyz)) > 1e15:
         raise ValueError("Invalid or excessive STL coordinates")
-    # Match exact triples as 12-byte keys. Canonicalize signed zero before
-    # comparing bytes and keep first-seen vertex order for downstream tools.
+    # Match exact triples after canonicalizing signed zero.
     xyz[xyz == 0] = 0
-    _, first, inverse = np.unique(xyz.view("V12").ravel(),return_index=True,return_inverse=True)
-    order = first.argsort()
-    remap = np.empty_like(order)
-    remap[order] = np.arange(len(order))
-    return xyz[first[order]].astype(np.float64), remap[inverse.reshape(-1,3)]
+    keep, indices = stl_vertex_map(xyz)
+    return xyz[keep].astype(np.float64), indices.reshape(-1, 3)
+
+
+def stl_vertex_map(xyz):
+    """Select first occurrences and map STL corners to their vertex indices."""
+    # Sort the 12 bytes as two integer keys. Stable sorting keeps the first
+    # corner in the file at the start of each group of equal positions.
+    xy = xyz[:, :2].view(np.uint64)[:, 0]
+    z = xyz[:, 2].view(np.uint32)
+    order = np.lexsort((xy, z))
+    keys = xyz.view("V12").ravel()[order]
+    starts = np.ones(len(order), dtype=bool)
+    starts[1:] = keys[1:] != keys[:-1]
+    del keys
+    if starts.all():
+        return slice(None), np.arange(len(order), dtype=np.int64)
+
+    # Number vertices in file order. The triangle budget bounds the number
+    # of sorted groups to 1.5 million, so their temporary IDs fit in int32.
+    first = order[starts]
+    keep = np.zeros(len(order), dtype=bool)
+    keep[first] = True
+    indices = np.cumsum(keep, dtype=np.int64)
+    vertex_ids = indices[first] - 1
+    groups = np.cumsum(starts, dtype=np.int32)
+    groups -= 1
+    indices[order] = vertex_ids[groups]
+    return keep, indices
 
 
 def obj_lines(stream):
