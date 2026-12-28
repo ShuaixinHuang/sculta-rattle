@@ -88,12 +88,20 @@ def rasterize(screen, colors, mins, ranges, depth, pixels):
 
 def render_views(points, triangles, size):
     """Four orthographic views with a per-pixel depth buffer."""
-    xyz = points[triangles]
+    xyz = points[triangles].astype(np.float64, copy=False)
     lo, hi = xyz.min(axis=(0, 1)), xyz.max(axis=(0, 1))
-    radius = np.linalg.norm(hi-lo) / 2
-    if not radius:
+    span = hi - lo
+    scale = span.max()
+    if not scale:
         raise ValueError("No visible geometry")
-    xyz = (xyz - (lo + hi)/2) / radius
+    # A world-space midpoint can round to an endpoint. Center locally.
+    xyz -= lo
+    if scale < np.sqrt(np.finfo(np.float64).tiny):
+        # Avoid underflow when squaring tiny spans for the radius.
+        xyz /= scale
+        span /= scale
+    xyz -= span * 0.5
+    xyz /= np.linalg.norm(span) * 0.5
     normal = np.cross(xyz[:, 1]-xyz[:, 0], xyz[:, 2]-xyz[:, 0])
     norm = np.linalg.norm(normal, axis=1)
     if not np.any(norm):
