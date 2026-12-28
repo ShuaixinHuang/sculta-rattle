@@ -483,17 +483,34 @@ def compare_dimensions(report, expected_xyz, tolerance):
     return report
 
 
+def referenced_bounds(points, triangles):
+    # Readers already check indices. A byte per vertex replaces sorting the
+    # corner indices and gathering two copies of the referenced coordinates.
+    used = np.zeros(len(points), dtype=bool)
+    used[triangles] = True
+    unused = len(points) - np.count_nonzero(used)
+    mask = used if unused else True
+    lo = np.array([axis.min(where=mask, initial=np.inf) for axis in points.T])
+    hi = np.array([axis.max(where=mask, initial=-np.inf) for axis in points.T])
+    return lo, hi, unused
+
+
+def triangle_normals(points, triangles):
+    """Yield unnormalized face normals in bounded batches, preserving face order."""
+    for start in range(0, len(triangles), 32768):
+        chunk = triangles[start:start+32768]
+        a, b, c = (points[chunk[:, i]] for i in range(3))
+        yield np.cross(b-a, c-a)
+
+
 def inspect_mesh(filename, points, tri):
-    used = np.unique(tri)
-    lo, hi = points[used].min(axis=0), points[used].max(axis=0)
+    lo, hi, unused = referenced_bounds(points, tri)
     size = hi - lo
     boundary, nonmanifold, winding = edge_counts(tri, len(points))
     area = 0.0
     degenerate = 0
-    for start in range(0, len(tri), 32768):
-        chunk = tri[start:start+32768]
-        a, b, c = (points[chunk[:, i]] for i in range(3))
-        lengths = np.linalg.norm(np.cross(b-a, c-a), axis=1)
+    for normals in triangle_normals(points, tri):
+        lengths = np.linalg.norm(normals, axis=1)
         degenerate += int(np.count_nonzero(lengths == 0))
         area += float(lengths.sum()) / 2
     issues = [name for name, count in (
@@ -510,7 +527,7 @@ def inspect_mesh(filename, points, tri):
             volume = solid.volume()
     return Inspection(
         filename=filename, dimensions_xyz=size.tolist(), bounds_min=lo.tolist(),
-        bounds_max=hi.tolist(), vertices=len(points), unused_vertices=len(points)-len(used),
+        bounds_max=hi.tolist(), vertices=len(points), unused_vertices=unused,
         triangles=len(tri), surface_area=area, volume=volume, boundary_edges=boundary,
         nonmanifold_edges=nonmanifold, winding_conflicts=winding,
         degenerate_triangles=degenerate, solid_check_passed=volume is not None,
@@ -928,11 +945,11 @@ class ProcessResult(ModelResult):
 def validate_mesh(points, triangles):
     if not len(triangles) or not np.isfinite(points).all():
         raise ValueError("Invalid output mesh")
-    if any(edge_counts(triangles.astype(np.int64), len(points))):
+    if any(edge_counts(np.asarray(triangles, dtype=np.int64), len(points))):
         raise ValueError("Mesh must be closed and consistently oriented")
-    a, b, c = points[triangles].transpose(1, 0, 2)
-    if not np.all(np.any(np.cross(b-a, c-a) != 0, axis=1)):
-        raise ValueError("Degenerate triangles detected")
+    for normals in triangle_normals(points, triangles):
+        if not np.all(np.any(normals != 0, axis=1)):
+            raise ValueError("Degenerate triangles detected")
     solid = md.Manifold(md.Mesh64(np.ascontiguousarray(points, dtype=np.float64),
                                   np.ascontiguousarray(triangles, dtype=np.uint64)))
     check_solid(solid)
