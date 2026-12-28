@@ -247,6 +247,10 @@ Use up to 12 features and three decimal places in mm. Blind holes have flat bott
 
 Use `paths.stl` and `paths.3mf` for the same closed mesh in mm. Circular sections use 128 segments. Compare `mesh_volume_mm3` with the ideal `net_volume_mm3` to see the tessellation difference. Pockets default to square corners. The drawing tolerance does not resize the mesh.
 
+两种网格共用 STL 的单精度坐标。离原点很远的微小特征可能在舍入后出现顶点重合，此时工具会停止导出。只需图纸和尺寸表时，可设 `"include_models":false`。
+
+Both meshes use the same float32 coordinates. If rounding merges distinct vertices of a small feature far from the origin, the tool stops before writing files. Set `"include_models":false` for the PDF, DXF and CSV alone.
+
 带螺纹标注的图纸需要显式设置 `"nominal_thread_preview":true` 才能导出模型。预览用公称直径光孔表示螺纹，不能据此确定攻丝底孔。Thread previews use smooth nominal bores, carry `nominal-preview` in the model filenames and leave analytic net volume unset. They omit thread geometry and tap drill sizing.
 
 ##### 圆角型腔、腰形槽与 STEP · Rounded pockets, slots and STEP

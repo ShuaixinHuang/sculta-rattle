@@ -1140,7 +1140,11 @@ def encode_plate(solid):
     """Use the same float32-representable geometry in both exchange files."""
     check_solid(solid)
     mesh = solid.to_mesh64()
-    points = stl_points(mesh.vert_properties[:, :3])
+    try:
+        points = stl_points(mesh.vert_properties[:, :3])
+    except ValueError as exc:
+        raise ValueError("Plate vertices merge at STL/3MF precision. "
+                         "Set include_models=false to export drawings without meshes.") from exc
     faces = np.asarray(mesh.tri_verts, dtype=np.int64)
     checked = validate_mesh(points, faces)
     if not math.isclose(checked.volume(), solid.volume(), rel_tol=1e-5):

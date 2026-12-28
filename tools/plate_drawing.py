@@ -293,7 +293,9 @@ def plate_solid(width, depth, thickness, features):
     import manifold3d as md
 
     segments = 128
-    solid = md.Manifold.cube((width, depth, thickness))
+    # At 10,000 mm the default tolerance exceeds a 0.001 mm cut. Booleans
+    # inherit the finer precision of their operands, so set it on the stock.
+    solid = md.Manifold.cube((width, depth, thickness)).with_precision(md.MIN_RELATIVE_PRECISION)
     expected = width*depth*thickness
     # Area ratio for the inscribed regular polygon used by each circular cut.
     factor = math.sin(math.tau/segments)/(math.tau/segments)
