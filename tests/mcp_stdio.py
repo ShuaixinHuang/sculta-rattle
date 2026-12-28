@@ -382,6 +382,16 @@ async def exercise(folder):
         assert Path(report["exploded"]).read_bytes() == base64.b64decode(arrangement.content[1].data)
         assert Image.open(BytesIO(base64.b64decode(arrangement.content[1].data))).size == (640,640)
         assert Path(block["path"]).read_bytes() == prior
+        # Moving the assembly must preserve a shallow overlap and a touching face.
+        offset = [1e12, -1e12, 1e12]
+        translated = (await invoke("assemble", parts=[
+            dict(base_part, offset=offset), mounted("cap", placement="+z"),
+            mounted("bottom", placement="-z", offset=[0,0,.125])])).structuredContent
+        assert translated["instances"][0]["translation"] == offset
+        assert translated["interferences"] == 1
+        cap, bottom, gap = translated["pairs"]
+        assert [p["status"] for p in (cap, bottom, gap)] == ["contact", "interference", "separate"]
+        assert math.isclose(bottom["overlap_volume"], 40*24*.125)
         shaft = (await invoke("cylinder", radius=5, height=20)).structuredContent
         concentric = await invoke("assemble", parts=[
             dict(name="pipe", filename=tube_path.name),

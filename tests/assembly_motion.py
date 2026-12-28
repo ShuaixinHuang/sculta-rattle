@@ -25,8 +25,8 @@ async def exercise(folder):
         for face in mesh.tri_verts:
             print("f", *(face+1), file=stream)
 
-    def cube(name, x, y=0):
-        return dict(name=name, filename="cube.obj", offset=[x, y, 0])
+    def cube(name, x, y=0, z=0):
+        return dict(name=name, filename="cube.obj", offset=[x, y, z])
 
     async with stdio_client(params) as streams, ClientSession(*streams) as client:
         await client.initialize()
@@ -57,6 +57,26 @@ async def exercise(folder):
         assert len(rows) == 18 and rows[-1]["fraction"] == "1.0"
         assert rows[4]["status"] == "contact" and rows[12]["status"] == "contact"
         assert all(row["status"] == "separate" for row in rows[1::2])
+
+        # The last sample overlaps by half a unit, even far from the origin.
+        # Only the reported world bounds should move with the assembly.
+        previews = []
+        for origin in (0., 1e12-4, -1e12+4):
+            parts = [cube("slide", origin-2.5, origin, origin), cube("stop", origin, origin, origin)]
+            reply = await run(parts=parts, moving="slide", travel=[1, 0, 0], samples=3)
+            shifted = reply.structuredContent
+            assert shifted["interfering_samples"] == 1
+            peak = shifted["worst_interference"]
+            assert peak["sample"] == 2 and math.isclose(peak["overlap_volume"], 2)
+            assert peak["bounds"] == [[origin-1]*3, [origin-.5, origin+1, origin+1]]
+            with Path(shifted["csv"]).open() as stream:
+                rows = list(csv.DictReader(stream))
+            assert [r["status"] for r in rows] == ["separate", "contact", "interference"]
+            assert math.isclose(float(rows[2]["overlap_volume"]), 2)
+            with Image.open(shifted["png"]) as image:
+                assert image.getpixel((180, 202)) == (255, 64, 77)
+                previews.append(image.tobytes())
+        assert previews[0] == previews[1] == previews[2]
 
         # Sampling only endpoints misses the pass-through.
         clear = (await run(**dict(args, samples=2))).structuredContent

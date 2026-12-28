@@ -6,7 +6,7 @@ import io
 import numpy as np
 from PIL import Image, ImageDraw
 
-from assembly import check_pairs
+from assembly import check_pair
 
 
 def diagnostic(first, second, overlap, frame):
@@ -63,7 +63,7 @@ def sweep(placed, moving, travel, rotation, pivot, samples, tolerance):
         current = dict(solid=solid, bounds=np.asarray(solid.bounding_box()).reshape(2, 3))
         hit = False
         for name, other in fixed.items():
-            pair, = check_pairs({moving: current, name: other}, tolerance)
+            pair, geometry = check_pair(moving, current, name, other, tolerance)
             volume = pair["overlap_volume"]
             writer.writerow([index, t, moving, name, pair["status"], volume])
             if pair["status"] != "interference":
@@ -74,14 +74,14 @@ def sweep(placed, moving, travel, rotation, pivot, samples, tolerance):
                 first_hit = event
             if peak is None or volume > peak["overlap_volume"]:
                 peak = event
-                pose = solid
+                peak_geometry = geometry
         hits += hit
     report = dict(samples=samples, interfering_samples=hits, first_interference=first_hit,
                   worst_interference=peak)
     png = None
     if peak:
-        obstacle = fixed[peak["second"]]["solid"]
-        overlap = pose ^ obstacle
-        peak["bounds"] = np.asarray(overlap.bounding_box()).reshape(2, 3).tolist()
+        offset, pose, obstacle, overlap = peak_geometry
+        bounds = np.asarray(overlap.bounding_box()).reshape(2, 3)
+        peak["bounds"] = (bounds + offset).tolist()
         png = diagnostic(obstacle, pose, overlap, peak["sample"])
     return report, stream.getvalue().encode(), png
