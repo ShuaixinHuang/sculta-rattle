@@ -104,24 +104,30 @@ with TemporaryDirectory() as tmp, sync_playwright() as pw:
         page.goto((Path(tmp)/'large.html').as_uri())
         page.set_default_timeout(30000)
         assert page.evaluate("!!document.querySelector('#view').getContext('webgl2')"), "WebGL2 unavailable"
-        if len(sys.argv)==1:
-            page.keyboard.press("Tab")
-            assert page.evaluate("document.activeElement.id === 'openModel'")
-            with page.expect_file_chooser() as picker:
-                page.keyboard.press("Enter")
-            assert picker.value.element.get_attribute("id") == "pick"
-            picker.value.set_files([])
-        def upload(name, payload, expected):
-            page.set_input_files('#pick', dict(name=name, mimeType='application/octet-stream', buffer=payload))
+        def upload(name, payload, expected, *, chooser=None):
+            file = dict(name=name, mimeType='application/octet-stream', buffer=payload)
+            if chooser is None:
+                page.set_input_files('#pick', file)
+            else:
+                chooser.set_files(file)
             try:
                 page.wait_for_function("s => document.querySelector('#info').textContent.includes(s)", arg=expected)
             except Exception:
                 print(name, page.locator('#info').text_content().encode('utf-8'), flush=True)
                 raise
         if len(sys.argv)==1:  # Source build, before the packaged viewer is updated.
+            # Chromium enables chooser interception asynchronously. Subscribe
+            # before moving focus so Enter cannot race the first subscription.
+            with page.expect_file_chooser() as picker:
+                page.keyboard.press("Tab")
+                assert page.evaluate("document.activeElement.id === 'openModel'")
+                assert not picker.is_done(), "Tab should only focus the import button"
+                page.keyboard.press("Enter")
+            assert picker.value.element.get_attribute("id") == "pick"
             upload('unused.obj', b'v 0 0 0\nv 2 0 0\nv 0 3 0\nv 999 999 999\nf 1 2 3',
-                   '1 三角面 · 2 × 3 × 0')
+                   'unused.obj · 1 三角面 · 2 × 3 × 0', chooser=picker.value)
             assert page.evaluate("scene.center.join(',') === '1,1.5,0'")
+            assert page.is_enabled('#export')
         upload('quad.obj', b'# square\nv 0 0 0\nv 2 0 0\nv 2 2 0\nv 0 2 0\n'
                b'f -4/1 -3/2 -2/3 -1/4 # ignored / 99', '2 三角面')
         assert page.evaluate("""() => {
