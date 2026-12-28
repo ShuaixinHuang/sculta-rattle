@@ -86,10 +86,70 @@ def rasterize(screen, colors, mins, ranges, depth, pixels):
         rgb[dest] = colors[face[winners][first]]
 
 
+_FACE_BATCH = 8192
+
+
+def _view_normals(xyz, triangles):
+    normals = np.empty((len(triangles), 3), dtype=np.float64)
+    has_area = False
+    for start in range(0, len(triangles), _FACE_BATCH):
+        batch = slice(start, start + _FACE_BATCH)
+        a, b, c = xyz[triangles[batch]].transpose(1, 0, 2)
+        normal = np.cross(b-a, c-a)
+        norm = np.linalg.norm(normal, axis=1)
+        has_area |= np.any(norm)
+        normals[batch] = normal / np.where(norm > 0, norm, 1)[:, None]
+    if not has_area:
+        raise ValueError("No nondegenerate triangles")
+    return normals
+
+
+def _pixel_bounds(vertices, triangles):
+    # Check the entire view's overlap budget before rasterizing any pixels.
+    mins = np.empty((len(triangles), 2), dtype=np.int32)
+    ranges = np.empty_like(mins)
+    for start in range(0, len(triangles), _FACE_BATCH):
+        batch = slice(start, start + _FACE_BATCH)
+        for axis in (0, 1):
+            a, b, c = vertices[triangles[batch], axis].T
+            mins[batch, axis] = np.ceil(np.minimum(np.minimum(a, b), c))
+            hi = np.floor(np.maximum(np.maximum(a, b), c))
+            ranges[batch, axis] = hi - mins[batch, axis] + 1
+    counts = ranges[:, 0] * ranges[:, 1]
+    if counts.sum(dtype=np.int64) > 80000000:
+        raise ValueError("Excessive overlap. Reduce view_size or simplify first.")
+    return mins, ranges, np.flatnonzero(counts)
+
+
+def _render_panel(xyz, triangles, normals, basis, size):
+    vertices = xyz @ basis
+    vertices[:, 0] *= size*.43
+    vertices[:, 1] *= -size*.43
+    vertices[:, :2] += size*.5
+    mins, ranges, active = _pixel_bounds(vertices, triangles)
+    pixels = np.full((size, size, 3), [15, 34, 46], dtype=np.uint8)
+    depth = np.full((size, size), -np.inf)
+    # Skip faces whose bounding boxes contain no pixel centers. Keep the
+    # remaining faces in submission order and share the depth buffer.
+    for start in range(0, len(active), _FACE_BATCH):
+        ids = active[start:start+_FACE_BATCH]
+        light = np.abs((normals[ids] @ basis) @ np.array([-.36, .48, .8]))
+        colors = ((.28+.72*light[:, None])*[89, 228, 200]).astype(np.uint8)
+        rasterize(vertices[triangles[ids]], colors, mins[ids], ranges[ids], depth, pixels)
+    return Image.fromarray(pixels)
+
+
 def render_views(points, triangles, size):
     """Four orthographic views with a per-pixel depth buffer."""
-    xyz = points[triangles].astype(np.float64, copy=False)
-    lo, hi = xyz.min(axis=(0, 1)), xyz.max(axis=(0, 1))
+    # Project each referenced vertex once per view. Boolean indexing gives
+    # us a private copy for normalization even when the input is read-only.
+    used = np.zeros(len(points), dtype=bool)
+    used[triangles] = True
+    xyz = points[used].astype(np.float64, copy=False)
+    if not used.all():
+        triangles = (np.cumsum(used, dtype=np.int64) - 1)[triangles]
+    lo = np.array([axis.min() for axis in xyz.T])
+    hi = np.array([axis.max() for axis in xyz.T])
     span = hi - lo
     scale = span.max()
     if not scale:
@@ -102,11 +162,7 @@ def render_views(points, triangles, size):
         span /= scale
     xyz -= span * 0.5
     xyz /= np.linalg.norm(span) * 0.5
-    normal = np.cross(xyz[:, 1]-xyz[:, 0], xyz[:, 2]-xyz[:, 0])
-    norm = np.linalg.norm(normal, axis=1)
-    if not np.any(norm):
-        raise ValueError("No nondegenerate triangles")
-    normal /= np.where(norm > 0, norm, 1)[:, None]
+    normals = _view_normals(xyz, triangles)
     result = Image.new("RGB", (2*size, 2*size), "#0b1921")
     views = [("FRONT", (0,-1,0), (0,0,1)), ("RIGHT", (1,0,0), (0,0,1)),
              ("TOP", (0,0,1), (0,1,0)), ("ISO", (1,-1,1), (0,0,1))]
@@ -115,19 +171,7 @@ def render_views(points, triangles, size):
         right = np.cross(up, eye)
         right /= np.linalg.norm(right)
         basis = np.column_stack((right, np.cross(eye, right), eye))
-        screen = xyz @ basis
-        screen[:, :, :2] = screen[:, :, :2] * [size*.43, -size*.43] + size*.5
-        light = np.abs((normal @ basis) @ np.array([-.36, .48, .8]))
-        colors = ((.28+.72*light[:, None])*[89, 228, 200]).astype(np.uint8)
-        pixels = np.full((size, size, 3), [15, 34, 46], dtype=np.uint8)
-        depth = np.full((size, size), -np.inf)
-        mins = np.ceil(screen[:, :, :2].min(axis=1)).astype(int)
-        maxs = np.floor(screen[:, :, :2].max(axis=1)).astype(int)
-        ranges = np.maximum(maxs-mins+1, 0)
-        if (ranges[:, 0]*ranges[:, 1]).sum() > 80000000:
-            raise ValueError("Excessive overlap. Reduce view_size or simplify first.")
-        rasterize(screen, colors, mins, ranges, depth, pixels)
-        panel = Image.fromarray(pixels)
+        panel = _render_panel(xyz, triangles, normals, basis, size)
         draw = ImageDraw.Draw(panel)
         draw.text((9, 7), name, fill="#d2e6ef")
         draw.rectangle((0, 0, size-1, size-1), outline="#284251")
