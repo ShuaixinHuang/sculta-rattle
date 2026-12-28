@@ -511,6 +511,12 @@ Repeat inspections · Each call validates the file and hashes the bytes it reads
 
 大模型检查压测（Linux） · After building the CLI and installing MCP dependencies, run `python3 tests/bench_inspect.py --parallel`. Each worker checks a 262,144-triangle torus. The script reports three fresh-process runs per format (inspection milliseconds excluding imports, peak process RSS in MiB, volume), then checks four concurrent processes. Omit `--parallel` on memory-limited hosts. Existing per-file limits still apply.
 
+**STL 导出基准 · STL export benchmark**
+
+安装 MCP 依赖后，运行 `python3 tests/bench_stl.py` 测量 12.5 万个三角面的 float32 精度检查和二进制编码耗时。加上 `--baseline /path/to/previous/tools/sculta_mcp.py` 可对比旧版，并逐字节核对输出。
+
+With the MCP dependencies installed, run `python3 tests/bench_stl.py` to time float32 precision checks and binary encoding on a 125,000-triangle grid. The script reports the median of five runs after one warm-up, excluding imports and disk I/O. Add `--baseline /path/to/previous/tools/sculta_mcp.py` to compare a previous checkout and verify byte-for-byte agreement on this grid.
+
 #### 组合建模与编辑 · AI solid editing
 
 更新依赖后重启 MCP 服务。示例提示词「制作外径 80、厚 8 的法兰，凸台直径 36、高出 11，中心通孔直径 16，在直径 60 的分度圆上均布六个直径 6 的通孔，保存 STL。」
