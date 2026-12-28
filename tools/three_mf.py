@@ -15,7 +15,20 @@ LIMIT = 16 * 1024**2
 FACES = 100000
 
 
+def _compact(points, faces):
+    """Drop unused positions by index, preserving vertex order and coincident vertices."""
+    used = np.zeros(len(points), dtype=bool)
+    used[faces] = True
+    if used.all():
+        return points, faces
+    indices = np.cumsum(used, dtype=np.int64)
+    indices -= 1
+    return points[used], indices[faces]
+
+
 def package(points, faces):
+    # OBJ may have more than 3*FACES vertices even for a small closed mesh.
+    points, faces = _compact(points, faces)
     data = BytesIO()
     with ZipFile(data, "w", ZIP_DEFLATED) as archive:
         archive.writestr("[Content_Types].xml",
@@ -77,6 +90,7 @@ def unpack(path):
     f = np.array([[int(t.attrib[k]) for k in ("v1","v2","v3")] for t in triangles], dtype=np.int64)
     if f.min() < 0 or f.max() >= len(p):
         raise ValueError("Invalid 3MF vertex index")
+    p, f = _compact(p, f)
     unit = root.get("unit", "millimeter")
     if unit not in UNITS:
         raise ValueError("Unsupported 3MF unit")

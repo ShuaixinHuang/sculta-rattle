@@ -41,6 +41,7 @@ CLI = ROOT / "build" / "sculta-rattle"
 if os.name == "nt" and CLI.with_suffix(".exe").is_file():
     CLI = CLI.with_suffix(".exe")
 OUTPUT = ROOT / "build" / "models"
+MAX_MESH_COORD = 1e15
 server = FastMCP("Sculta", instructions="Z-up meshes. All distances are in the same user-selected unit. Return the saved path to the user.")
 Size = Annotated[float, Field(gt=1e-9, le=1e12, allow_inf_nan=False)]
 Radius = Annotated[float, Field(ge=0, le=1e12, allow_inf_nan=False)]
@@ -289,7 +290,7 @@ def read_stl(raw, limit):
     data = np.frombuffer(raw, dtype=_STL_RECORD, offset=84)
     xyz = data["corners"].copy().reshape(-1,3)
     del data, raw
-    if not np.isfinite(xyz).all() or np.max(np.abs(xyz)) > 1e15:
+    if not np.isfinite(xyz).all() or np.max(np.abs(xyz)) > MAX_MESH_COORD:
         raise ValueError("Invalid or excessive STL coordinates")
     # Match exact triples after canonicalizing signed zero.
     xyz[xyz == 0] = 0
@@ -349,7 +350,7 @@ def read_obj(stream, limit):
             if len(values) != 3 or len(coords) >= 3*500000:
                 raise ValueError("Expected XYZ coordinates and at most 500000 vertices")
             point = tuple(map(float,values))
-            if not all(math.isfinite(x) and abs(x)<=1e15 for x in point):
+            if not all(math.isfinite(x) and abs(x) <= MAX_MESH_COORD for x in point):
                 raise ValueError("Invalid or excessive OBJ coordinates")
             coords.extend(point)
         elif tag == b"f":
@@ -1167,12 +1168,9 @@ def sculta_3mf(filename: str, format: Literal["3mf", "obj", "stl"] = "3mf") -> d
                 or path.stat().st_size > three_mf.LIMIT):
             raise ValueError("Expected a regular 3MF basename up to 16 MiB")
         points, faces, unit = three_mf.unpack(path)
-        if format == "stl":
-            # Only referenced positions are serialized. Compact by index,
-            # preserving distinct vertices for the float32 precision check.
-            used, inverse = np.unique(faces.ravel(), return_inverse=True)
-            points = points[used]
-            faces = inverse.reshape(faces.shape)
+        # Check millimeter coordinates after applying the build transform.
+        if not np.isfinite(points).all() or np.max(np.abs(points)) > MAX_MESH_COORD:
+            raise ValueError("Invalid or excessive 3MF coordinates after conversion to millimeters")
         result = save_processed("converted", format, points, faces, len(faces))
         return dict(path=result.path, triangles=len(faces), source_unit=unit, unit="millimeter")
     if format != "3mf":
