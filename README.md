@@ -284,7 +284,7 @@ Coordinates are local to the lower-left bottom corner. Add `origin_mm` to local 
 
 #### 3MF 交换 · 3D printing via MCP
 
-更新依赖并重启 MCP 服务。把闭合的 OBJ 或二进制 STL 放入输出目录，调用 `sculta_3mf`。输入坐标按毫米解释。导入 3MF 时，将返回的文件名填入第二个示例。
+更新依赖并重启 MCP 服务。把闭合的 OBJ 或二进制 STL 放入输出目录，调用 `sculta_3mf`。输入坐标按毫米解释。导入 3MF 时，将返回的文件名填入第二个示例。双向转换都会去掉未被三角面引用的顶点。导入 3MF 时，经过变换和单位换算后，各坐标的绝对值不能超过 10¹⁵ 毫米。
 
 ```json
 {"filename":"housing.obj","format":"3mf"}
@@ -294,7 +294,9 @@ Coordinates are local to the lower-left bottom corner. Add `origin_mm` to local 
 {"filename":"converted-EXAMPLE.3mf","format":"stl"}
 ```
 
-Run `.venv/bin/python -m pip install -r tools/requirements-mcp.txt` and restart MCP. Use basenames only. Choose `obj` or `stl` for 3MF imports. The converter applies the build transform and converts lengths to millimeters. One Core mesh object and one build item, up to 100,000 triangles, 16 MiB input and 16 MiB model XML. Geometry only. Components, required extensions, colors and slicer settings are outside this workflow. Check scale and orientation in your slicer. The offline viewer can open the converted OBJ or STL.
+Run `.venv/bin/python -m pip install -r tools/requirements-mcp.txt` and restart MCP. Use basenames only. Choose `obj` or `stl` for 3MF imports. Both directions omit unreferenced vertices. On import, each coordinate must be within ±10¹⁵ mm after the build transform and unit conversion.
+
+One Core mesh object and one build item, up to 100,000 triangles, 16 MiB input and 16 MiB model XML. Geometry only. Components, required extensions, colors and slicer settings are outside this workflow. Check scale and orientation in your slicer. The offline viewer can open the converted OBJ or STL.
 
 #### 参数化机械零件 · Mechanical parts
 

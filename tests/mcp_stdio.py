@@ -565,6 +565,21 @@ async def exercise(folder):
         assert (await client.call_tool("sculta_cam", cam_args | {"rise_deg":200})).isError
         assert set(folder.iterdir()) == before
         from zipfile import ZipFile
+        # Two tetrahedra touch at the origin but use distinct indices there.
+        # Vertex 5 in prefix is unused, so only the second shell needs remapping.
+        sparse = folder / "sparse.obj"
+        sparse.write_text(prefix + "v 0 0 0\nv -1 0 0\nv 0 -1 0\nv 0 0 -1\n"
+                                   "f 1 3 2\nf 1 2 4\nf 1 4 3\nf 2 3 4\n"
+                                   "f 6 7 8\nf 6 9 7\nf 6 8 9\nf 7 9 8\n")
+        compact = (await invoke("3mf", filename=sparse.name)).structuredContent
+        with ZipFile(compact["path"]) as archive:
+            model = ElementTree.fromstring(archive.read("3D/3dmodel.model"))
+        vertices = model.findall(".//{*}vertex")
+        triangles = model.findall(".//{*}triangle")
+        assert [tuple(float(v.attrib[k]) for k in "xyz") for v in vertices] == [
+            (0,0,0), (1,0,0), (0,1,0), (0,0,1), (0,0,0), (-1,0,0), (0,-1,0), (0,0,-1)]
+        assert [tuple(int(t.attrib[k]) for k in ("v1","v2","v3")) for t in triangles] == [
+            (0,2,1), (0,1,3), (0,3,2), (1,2,3), (4,5,6), (4,7,5), (4,6,7), (5,7,6)]
         packed = (await invoke("3mf", filename=block_name)).structuredContent
         package = Path(packed["path"])
         assert packed["triangles"] == 12 and package.suffix == ".3mf"
@@ -583,13 +598,14 @@ async def exercise(folder):
             with ZipFile(folder/name, "w") as archive:
                 for key, data in entries.items():
                     archive.writestr(key, data.replace(old,new))
-        # Unreferenced positions cannot affect STL precision.
+        # Unreferenced positions cannot affect coordinate limits or STL precision.
         modified("unused.3mf", b'</vertices>',
-                 b'<vertex x="1" y="2" z="3"/><vertex x="1" y="2" z="3"/></vertices>')
-        cleaned = (await invoke("3mf", filename="unused.3mf", format="stl")).structuredContent
-        report = await inspect(Path(cleaned["path"]).name, expected_xyz=[40,24,12])
-        assert report["solid_check_passed"] and report["dimensions_match"]
-        assert report["vertices"] == 8 and math.isclose(report["volume"], 11520)
+                 b'<vertex x="1e16" y="2" z="3"/><vertex x="1e16" y="2" z="3"/></vertices>')
+        for fmt in ("obj", "stl"):
+            cleaned = (await invoke("3mf", filename="unused.3mf", format=fmt)).structuredContent
+            report = await inspect(Path(cleaned["path"]).name, expected_xyz=[40,24,12])
+            assert report["solid_check_passed"] and report["dimensions_match"]
+            assert report["vertices"] == 8 and math.isclose(report["volume"], 11520)
         modified("cm.3mf", b'millimeter', b'centimeter')
         cm = (await invoke("3mf", filename="cm.3mf", format="obj")).structuredContent
         assert (await inspect(Path(cm["path"]).name, expected_xyz=[400,240,120]))["dimensions_match"]
@@ -606,6 +622,8 @@ async def exercise(folder):
             assert check["bounds_min"] == [7-2*original["bounds_max"][0], y+3, z-5]
         modified("singular.3mf", b'<item objectid="1"',
                  b'<item objectid="1" transform="0 0 0 0 1 0 0 0 1 0 0 0"')
+        modified("oversized.3mf", b'<item objectid="1"',
+                 b'<item objectid="1" transform="1e14 0 0 0 1e14 0 0 0 1e14 0 0 0"')
         modified("invalid.3mf", b'<triangle v1="', b'<triangle v1="99999')
         # Each malformed document still contains the complete original solid.
         # Reject ambiguous structure before the importer can silently flatten it.
@@ -614,6 +632,8 @@ async def exercise(folder):
         modified("vertices.3mf", b'</vertices>', b'</vertices><vertices/>')
         modified("triangles.3mf", b'</triangles>', b'</triangles><triangles/>')
         before = set(folder.iterdir())
+        for fmt in ("obj", "stl"):
+            assert (await client.call_tool("sculta_3mf", dict(filename="oversized.3mf", format=fmt))).isError
         for name in ("invalid.3mf", "singular.3mf", "../cm.3mf", "components.3mf",
                      "meshes.3mf", "vertices.3mf", "triangles.3mf"):
             assert (await client.call_tool("sculta_3mf", dict(filename=name, format="obj"))).isError
