@@ -511,11 +511,11 @@ Repeat inspections · Each call validates the file and hashes the bytes it reads
 
 大模型检查压测（Linux） · After building the CLI and installing MCP dependencies, run `python3 tests/bench_inspect.py --parallel`. Each worker checks a 262,144-triangle torus. The script reports three fresh-process runs per format (inspection milliseconds excluding imports, peak process RSS in MiB, volume), then checks four concurrent processes. Omit `--parallel` on memory-limited hosts. Existing per-file limits still apply.
 
-**STL 导出基准 · STL export benchmark**
+**STL 读写基准 · STL import and export benchmark**
 
-安装 MCP 依赖后，运行 `python3 tests/bench_stl.py` 测量 12.5 万个三角面的 float32 精度检查和二进制编码耗时。加上 `--baseline /path/to/previous/tools/sculta_mcp.py` 可对比旧版，并逐字节核对输出。
+安装 MCP 依赖后，运行 `python3 tests/bench_stl.py` 分别测量 12.5 万面网格的二进制 STL 导出和导入耗时。导出包含 float32 精度检查，导入包含顶点去重。脚本单独用 `tracemalloc` 测量导入时的峰值分配。加上 `--baseline /path/to/previous/tools/sculta_mcp.py` 可逐字节核对两版的 STL 文件、读回的顶点和三角形索引。
 
-With the MCP dependencies installed, run `python3 tests/bench_stl.py` to time float32 precision checks and binary encoding on a 125,000-triangle grid. The script reports the median of five runs after one warm-up, excluding imports and disk I/O. Add `--baseline /path/to/previous/tools/sculta_mcp.py` to compare a previous checkout and verify byte-for-byte agreement on this grid.
+With the MCP dependencies installed, run `python3 tests/bench_stl.py` to time binary STL export (including float32 precision checks) and import (including vertex welding) on a 125,000-triangle grid. Each timing is the median of five runs after one warm-up, excluding module loading and disk I/O. The script measures peak traced allocations during import separately with `tracemalloc`. Add `--baseline /path/to/previous/tools/sculta_mcp.py` to compare the STL bytes and the decoded vertex and triangle arrays with a previous checkout.
 
 #### 组合建模与编辑 · AI solid editing
 
