@@ -43,6 +43,38 @@ class InspectionEdgesTest(unittest.TestCase):
         np.testing.assert_array_equal(faces, original)
 
 
+class InspectionGeometryTest(unittest.TestCase):
+    def test_sparse_indices_and_degenerate_last_face(self):
+        points = np.full((65538, 3), 1e9)
+        points[1] = -1e9
+        points[[0, 42, 65536, 65537]] = [(2, 3, -4), (5, 3, -4), (2, 7, -4), (-7, 1, 8)]
+        faces = np.tile(np.array([65536, 0, 42], dtype=np.int64), (32769, 1))
+        # The final face contributes bounds and a used index, but no area.
+        faces[-1] = [42, 65537, 65537]
+        points.setflags(write=False)
+        faces.setflags(write=False)
+        report = mcp.inspect_mesh("sparse.obj", points, faces)
+        self.assertEqual(report.vertices, len(points))
+        self.assertEqual(report.unused_vertices, len(points)-4)
+        self.assertEqual(report.triangles, len(faces))
+        self.assertEqual(report.degenerate_triangles, 1)
+        self.assertEqual(report.surface_area, 6*32768)
+        self.assertEqual(report.bounds_min, [-7, 1, -4])
+        self.assertEqual(report.bounds_max, [5, 7, 8])
+        self.assertEqual(report.dimensions_xyz, [12, 6, 12])
+
+    def test_validation_checks_the_partial_final_batch(self):
+        # Each tetrahedron has paired, oppositely directed edges. Only the
+        # final triangle is collinear, so edge checks alone cannot catch it.
+        tetra = np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]], dtype=float)
+        faces = np.array([[0, 1, 3], [1, 2, 3], [2, 0, 3], [0, 2, 1]], dtype=np.int64)
+        points = np.tile(tetra, (8193, 1))
+        points[-2] = [2, 0, 0]
+        triangles = (faces + 4*np.arange(8193)[:, None, None]).reshape(-1, 3)
+        with self.assertRaisesRegex(ValueError, "Degenerate triangles"):
+            mcp.validate_mesh(points, triangles)
+
+
 class InspectionCacheTest(unittest.TestCase):
     def setUp(self):
         tmp = TemporaryDirectory()
@@ -55,6 +87,15 @@ class InspectionCacheTest(unittest.TestCase):
         self.addCleanup(output.stop)
         mcp._inspections.clear()
         self.addCleanup(mcp._inspections.clear)
+
+    def test_coincident_obj_vertices_keep_distinct_indices(self):
+        self.file.write_bytes(b"v -6 1 2\nv -4 1 2\nv -6 4 2\nv -6 4 2\nf 1 2 3\nf 2 1 4\n")
+        report = mcp.sculta_inspect(self.file.name, (2, 3, 0))
+        self.assertEqual(report.vertices, 4)
+        self.assertEqual(report.unused_vertices, 0)
+        self.assertEqual(report.bounds_min, [-6, 1, 2])
+        self.assertEqual(report.bounds_max, [-4, 4, 2])
+        self.assertTrue(report.dimensions_match)
 
     def test_line_endings_match_for_streamed_and_cached_models(self):
         for separator in (b"\r", b"\r\n", b"\n"):
