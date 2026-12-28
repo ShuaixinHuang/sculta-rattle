@@ -371,10 +371,8 @@ def read_obj(stream, limit):
     vertices = np.frombuffer(coords,dtype=np.float64).reshape(-1,3)
     triangles = np.frombuffer(indices,dtype=np.int64).reshape(-1,3)
     starts = np.frombuffer(quads,dtype=np.int64)
-    # A fan is valid for convex quads, but a reflex corner can make it cover
-    # area outside the face. Check clear planar concavity in bounded batches;
-    # leave degenerate and nonplanar faces to the existing mesh handling.
-    # Bound temporary quad coordinates, edges and cross products during inspection.
+    # A triangle fan can cover the wrong area for concave or crossed quads.
+    # Check planar faces in bounded batches, retaining degenerate diagnostics.
     batch_size = 8192
     for offset in range(0,len(starts),batch_size):
         batch = starts[offset:offset+batch_size]
@@ -388,8 +386,14 @@ def read_obj(stream, limit):
         normal_length = np.linalg.norm(normal,axis=1)
         planar = np.abs(np.einsum("ij,ij->i",edges[:,0],turns[:,1])) <= 1e-12
         signed_turns = np.einsum("ijk,ik->ij",turns,normal)
-        tolerance = 1e-12*normal_length*np.max(np.linalg.norm(turns,axis=2),axis=1)
-        if np.any(planar & np.any(signed_turns < -tolerance[:,None],axis=1)):
+        max_turn = np.max(np.linalg.norm(turns,axis=2),axis=1)
+        tolerance = 1e-12*normal_length*max_turn
+        reflex = np.any(signed_turns < -tolerance[:,None],axis=1)
+        # A symmetric bow tie has zero summed normal. Both pairs of opposite
+        # corners turn in opposite directions even when their areas cancel.
+        opposite = np.einsum("ijk,ijk->ij",turns[:,:2],turns[:,2:])
+        crossed = np.all(opposite < (-1e-12*max_turn**2)[:,None],axis=1)
+        if np.any(planar & (reflex | crossed)):
             raise ValueError("Expected triangles or convex quads")
     return vertices, triangles
 
@@ -541,13 +545,16 @@ def inspect_mesh(filename, points, tri):
         ("winding_conflicts", winding), ("degenerate_triangles", degenerate)) if count]
     volume = None
     if not issues:
-        solid = md.Manifold(md.Mesh64(points, tri.astype(np.uint64)))
         try:
+            solid = md.Manifold(md.Mesh64(points, tri.astype(np.uint64)))
             check_solid(solid)
-        except ValueError:
-            issues.append("invalid_solid_or_nonpositive_volume")
-        else:
             volume = solid.volume()
+        except (ValueError, md.ManifoldError) as exc:
+            # Opposite copies of one triangle can pass edge checks but fail
+            # during construction. Keep measurements for these invalid solids.
+            if isinstance(exc, md.ManifoldError) and exc.code != md.Error.NotManifold:
+                raise
+            issues.append("invalid_solid_or_nonpositive_volume")
     return Inspection(
         filename=filename, dimensions_xyz=size.tolist(), bounds_min=lo.tolist(),
         bounds_max=hi.tolist(), vertices=len(points), unused_vertices=unused,

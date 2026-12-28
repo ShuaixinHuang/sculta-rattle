@@ -97,6 +97,15 @@ class InspectionCacheTest(unittest.TestCase):
         self.assertEqual(report.bounds_max, [-4, 4, 2])
         self.assertTrue(report.dimensions_match)
 
+    def test_cancelled_solid_check_is_not_cached_as_invalid(self):
+        self.file.write_bytes(triangle(2) + b"f 3 2 1\n")
+        cancelled = mcp.md.ManifoldError("Cancelled")
+        cancelled.code = mcp.md.Error.Cancelled
+        with patch.object(mcp.md, "Manifold", side_effect=cancelled):
+            with self.assertRaises(mcp.md.ManifoldError):
+                mcp.sculta_inspect(self.file.name)
+        self.assertFalse(mcp._inspections)
+
     def test_line_endings_match_for_streamed_and_cached_models(self):
         for separator in (b"\r", b"\r\n", b"\n"):
             with self.subTest(separator=separator):
