@@ -708,7 +708,28 @@ async def exercise(folder):
         assert math.isclose(bottom["area"],160*100-128*16*math.sin(math.tau/128),abs_tol=.01)
         removed = math.pi*(16*12+16*40+48*5+4*(64+32-32)/3+324*8)+76*16*6
         assert math.isclose(plain["net_volume_mm3"], 160*100*20-removed)
+        # A whole-plate relative tolerance can hide both 0.001 mm deep cuts.
+        shallow = (await invoke("plate_drawing", width=10000, depth=10, thickness=3,
+                                holes=[dict(x=10,y=5,diameter=1,depth=.001)],
+                                pockets=[dict(x=5,y=5,width=1,height=2,depth=.001)],
+                                include_models=True)).structuredContent
+        cut_area = 2 + 128*.5**2*math.sin(math.tau/128)/2
+        assert math.isclose(300000-shallow["mesh_volume_mm3"], cut_area*.001, abs_tol=1e-6)
+        reopened = (await invoke("3mf", filename=Path(shallow["paths"]["3mf"]).name,
+                                 format="obj")).structuredContent
+        for model in (shallow["paths"]["stl"], reopened["path"]):
+            name = Path(model).name
+            below = (await invoke("section", filename=name, offset=2.999-1e-6)).structuredContent
+            above = (await invoke("section", filename=name, offset=2.999+1e-6)).structuredContent
+            assert (below["contours"], above["contours"]) == (1, 3)
+            assert math.isclose(below["area"]-above["area"], cut_area, abs_tol=1e-6)
+        # At this offset float32 cannot distinguish all vertices of the bore.
         before = set(folder.iterdir())
+        tiny_bore = dict(width=10000, depth=10, thickness=3,
+                         holes=[dict(x=9995,y=5,diameter=.001)], include_models=True)
+        rejected = await client.call_tool("sculta_plate_drawing", tiny_bore)
+        assert rejected.isError and "STL/3MF precision" in str(rejected.content)
+        assert set(folder.iterdir()) == before
         for bad in [dict(x=80,y=24,diameter=2), dict(x=38,y=24,diameter=8),
                     dict(x=20,y=20,diameter=8,depth=20),
                     dict(x=20,y=20,diameter=8,recess="counterbore",outer=6,recess_depth=3)]:
