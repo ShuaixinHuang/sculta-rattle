@@ -1,6 +1,7 @@
 """Single-solid 3MF Core interchange for Sculta MCP."""
 # SPDX-License-Identifier: GPL-3.0-or-later
 from io import BytesIO
+from string import ascii_lowercase, ascii_uppercase
 from zipfile import ZIP_DEFLATED, ZipFile
 
 import numpy as np
@@ -13,6 +14,7 @@ UNITS = {"micron": .001, "millimeter": 1., "centimeter": 10.,
          "inch": 25.4, "foot": 304.8, "meter": 1000.}
 LIMIT = 16 * 1024**2
 FACES = 100000
+_ASCII_LOWER = str.maketrans(ascii_uppercase, ascii_lowercase)
 
 
 def _compact(points, faces):
@@ -51,7 +53,17 @@ def package(points, faces):
 
 
 def read_part(archive, name, limit):
-    info = archive.getinfo(name)
+    # OPC part names ignore ASCII case. getinfo() hides duplicate ZIP entries.
+    key = name.translate(_ASCII_LOWER)
+    info = None
+    for entry in archive.infolist():
+        if entry.orig_filename.translate(_ASCII_LOWER) != key:
+            continue
+        if info is not None:
+            raise ValueError(f"Ambiguous 3MF part: {name!r}")
+        info = entry
+    if info is None:
+        raise ValueError(f"Missing 3MF part: {name!r}")
     if info.file_size > limit:
         raise ValueError("3MF part too large")
     return fromstring(archive.read(info), forbid_dtd=True)

@@ -290,6 +290,8 @@ Coordinates are local to the lower-left bottom corner. Add `origin_mm` to local 
 
 更新依赖并重启 MCP 服务。把闭合的 OBJ 或二进制 STL 放入输出目录，调用 `sculta_3mf`。输入坐标按毫米解释。导入 3MF 时，将返回的文件名填入第二个示例。双向转换都会去掉未被三角面引用的顶点。导入 3MF 时，经过变换和单位换算后，各坐标的绝对值不能超过 10¹⁵ 毫米。
 
+导入器查找 3MF 包内的根关系文件和模型文件时，忽略 ASCII 字母的大小写。若同一路径匹配多个文件，导入会停止。请删除重复项或修正包内路径后再试。
+
 ```json
 {"filename":"housing.obj","format":"3mf"}
 ```
@@ -299,6 +301,8 @@ Coordinates are local to the lower-left bottom corner. Add `origin_mm` to local 
 ```
 
 Run `.venv/bin/python -m pip install -r tools/requirements-mcp.txt` and restart MCP. Use basenames only. Choose `obj` or `stl` for 3MF imports. Both directions omit unreferenced vertices. On import, each coordinate must be within ±10¹⁵ mm after the build transform and unit conversion.
+
+The importer ignores ASCII case when locating the root relationships and model files inside a 3MF package. If either path matches multiple files, remove duplicate entries or correct the paths before retrying.
 
 One Core mesh object and one build item, up to 100,000 triangles, 16 MiB input and 16 MiB model XML. Geometry only. Components, required extensions, colors and slicer settings are outside this workflow. Check scale and orientation in your slicer. The offline viewer can open the converted OBJ or STL.
 
