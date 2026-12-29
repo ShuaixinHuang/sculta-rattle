@@ -166,6 +166,26 @@ class InspectionCacheTest(unittest.TestCase):
         mcp._inspections.clear()
         self.addCleanup(mcp._inspections.clear)
 
+    def test_import_and_export_at_coordinate_limit(self):
+        side = 0.125
+        points = np.vstack((np.zeros(3), np.eye(3))) * side - 1e15
+        faces = np.array([[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]])
+        self.file.write_bytes(mcp.encode_mesh("obj", points, faces))
+        base = mcp.Part(op="base", shape="model", filename=self.file.name)
+        composed = mcp.sculta_compose([base])
+        processed = mcp.save_processed("part", "obj", points, faces, len(faces))
+        for result in (composed, processed):
+            self.assertAlmostEqual(result.volume, side**3 / 6, places=16)
+            report = mcp.sculta_inspect(Path(result.path).name)
+            self.assertEqual(report.bounds_min, [-1e15]*3)
+            self.assertEqual(report.dimensions_xyz, [side]*3)
+            self.assertAlmostEqual(report.volume, result.volume, places=16)
+        self.file.write_bytes(mcp.encode_mesh("obj", points, faces[:, ::-1]))
+        before = set(self.folder.iterdir())
+        with self.assertRaisesRegex(ValueError, "volume"):
+            mcp.sculta_compose([base])
+        self.assertEqual(set(self.folder.iterdir()), before)
+
     def test_section_rejects_contour_collapsed_by_export(self):
         # The tetrahedron is representable, but its halfway section is only
         # half a coordinate step wide. All three corners round to one point.
