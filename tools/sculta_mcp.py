@@ -523,6 +523,13 @@ def referenced_bounds(points, triangles):
     return lo, hi, unused
 
 
+def measurement_origin(lo, hi):
+    # Subtracting the nearer endpoint is exact when the interval is no
+    # wider than its distance from zero. Leave axes near zero untouched.
+    nearest = np.clip(0., lo, hi)
+    return np.where(np.abs(nearest) >= hi - lo, nearest, 0.)
+
+
 def triangle_normals(points, triangles):
     """Yield unnormalized face normals in bounded batches, preserving face order."""
     for start in range(0, len(triangles), 32768):
@@ -549,7 +556,10 @@ def inspect_mesh(filename, points, tri):
     volume = None
     if not issues:
         try:
-            solid = md.Manifold(md.Mesh64(points, tri.astype(np.uint64)))
+            # Keep distant coordinates out of the signed volume sum.
+            origin = measurement_origin(lo, hi)
+            local = points - origin if origin.any() else points
+            solid = md.Manifold(md.Mesh64(local, tri.astype(np.uint64)))
             check_solid(solid)
             volume = solid.volume()
         except (ValueError, md.ManifoldError) as exc:
@@ -952,16 +962,19 @@ def sculta_section(filename: str, axis: Literal["x", "y", "z"] = "z",
     points, faces = analysis_mesh(filename)
     order = {"x": (1, 2, 0), "y": (2, 0, 1), "z": (0, 1, 2)}[axis]
     # Cyclic permutations preserve winding and align the desired normal with +Z.
-    solid = validate_mesh(points[:, order], faces)
-    bounds = solid.bounding_box()
-    if not bounds[2] < offset < bounds[5]:
-        raise ValueError(f"Choose an offset strictly between {bounds[2]} and {bounds[5]}")
-    section = solid.slice(offset)
+    points = points.take(order, axis=1)
+    lo, hi, _ = referenced_bounds(points, faces)
+    origin = measurement_origin(lo, hi)
+    points -= origin
+    solid = validate_mesh(points, faces)
+    if not lo[2] < offset < hi[2]:
+        raise ValueError(f"Choose an offset strictly between {lo[2]} and {hi[2]}")
+    section = solid.slice(offset - origin[2])
     area = section.area()
     loops = [np.asarray(loop, dtype=np.float64) for loop in section.to_polygons()]
     if not loops or not math.isfinite(area) or area <= 0:
         raise ValueError("Plane misses the solid. Choose a different offset.")
-    dims, perimeter, data = section_bytes(loops, format)
+    dims, perimeter, data = section_bytes(loops, format, origin[:2])
     path = write_output("section-"+axis, format, data)
     return SectionResult(path=path, format=format, axis=axis, offset=offset,
                          plane_axes="".join("xyz"[i] for i in order[:2]),
