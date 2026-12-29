@@ -538,6 +538,12 @@ def triangle_normals(points, triangles):
         yield np.cross(b-a, c-a)
 
 
+def check_triangle_areas(points, triangles):
+    for normals in triangle_normals(points, triangles):
+        if not np.all(np.any(normals != 0, axis=1)):
+            raise ValueError("Degenerate triangles detected. Check dimensions or move closer to the origin.")
+
+
 def inspect_mesh(filename, points, tri):
     lo, hi, unused = referenced_bounds(points, tri)
     size = hi - lo
@@ -560,8 +566,7 @@ def inspect_mesh(filename, points, tri):
             origin = measurement_origin(lo, hi)
             local = points - origin if origin.any() else points
             solid = md.Manifold(md.Mesh64(local, tri.astype(np.uint64)))
-            check_solid(solid)
-            volume = solid.volume()
+            volume = check_solid(solid)
         except (ValueError, md.ManifoldError) as exc:
             # Opposite copies of one triangle can pass edge checks but fail
             # during construction. Keep measurements for these invalid solids.
@@ -802,10 +807,35 @@ def from_mesh(points, triangles):
 
 
 def check_solid(solid):
+    """Validate a solid and return its signed volume without moving the model."""
     if solid.status() != md.Error.NoError or solid.is_empty():
         raise ValueError("Expected a closed oriented solid and a nonempty result")
-    if solid.num_tri()>500000 or not math.isfinite(solid.volume()) or solid.volume()<=0:
-        raise ValueError("Check winding, volume or triangle budget")
+    if solid.num_tri() > 500000:
+        raise ValueError("Exceeded triangle budget")
+    # Measure the evaluated geometry near zero, preserving coordinate rounding
+    # from transforms and leaving the original solid in place for later steps.
+    lo, hi = np.asarray(solid.bounding_box()).reshape(2, 3)
+    origin = measurement_origin(lo, hi)
+    local = solid.translate((-origin).tolist()) if origin.any() else solid
+    volume = local.volume()
+    if not math.isfinite(volume) or volume <= 0:
+        raise ValueError("Check winding or volume")
+    return volume
+
+
+def compose_operands(stock, tools):
+    # Build arrays in world coordinates first so pitch and rotation retain
+    # their meaning. Use one local frame for both the copies and the cut.
+    bounds = np.asarray([s.bounding_box() for s in (stock, *tools)])
+    origin = measurement_origin(bounds[:, :3].min(axis=0), bounds[:, 3:].max(axis=0))
+    if origin.any():
+        # Rebuild coplanar face groups locally. Otherwise a cut can retain
+        # redundant edge vertices that coincide on translation back.
+        shift = (-origin).tolist()
+        stock = stock.translate(shift).as_original()
+        tools = [s.translate(shift).as_original() for s in tools]
+    tool = tools[0] if len(tools) == 1 else md.Manifold.batch_boolean(tools, md.OpType.Add)
+    return stock, tool, origin
 
 
 @server.tool()
@@ -833,34 +863,40 @@ def sculta_compose(steps: Annotated[list[Part], Field(min_length=1,max_length=64
         raise ValueError("Linear arrays need multiple copies and nonzero pitch")
     primitive = lru_cache(maxsize=8)(make_primitive)
     result = operand(steps[0],primitive)
-    check_solid(result)
+    volume = check_solid(result)
     for step in steps[1:]:
         if step.op == "base":
             raise ValueError("Only the first step can be base")
         part = operand(step,primitive)
         if part.num_tri()*step.copies > 1000000:
             raise ValueError("Reduce segments or copies")
-        tool = part
+        tools = [part]
         if step.copies > 1:
             tools = [part.translate(tuple(i*x for x in step.pitch)) if step.pitch
                      else part.rotate((0,0,360*i/step.copies)) for i in range(step.copies)]
-            tool = md.Manifold.batch_boolean(tools,md.OpType.Add)
+        result, tool, origin = compose_operands(result, tools)
         feature = step.shape in CUTTERS or step.shape in ("text","outline","stroke")
         if feature:
             check_solid(tool)
-            before = result.volume()
+            before = volume
+            before_area = result.surface_area()
             if step.op == "union":
-                separate_area = result.surface_area() + tool.surface_area()
+                separate_area = before_area + tool.surface_area()
         if step.op == "union":
             result = result + tool
         elif step.op == "difference":
             result = result - tool
         else:
             result = result ^ tool
-        check_solid(result)
+        if origin.any():
+            result = result.translate(origin.tolist())
+        volume = check_solid(result)
         if feature and step.op == "union" and result.surface_area() >= separate_area*(1-1e-12):
             raise ValueError("Relief must touch the workpiece over a surface")
-        if feature and result.volume() == before:
+        # Retriangulation can perturb the volume sum by a few ULPs. A real
+        # narrow hole can remove just as little material but adds wall area.
+        if (feature and abs(volume - before) <= 4 * math.ulp(before)
+                and math.isclose(result.surface_area(), before_area, rel_tol=1e-12)):
             raise ValueError("Feature had no effect. Check the surface position and direction")
     mesh = result.to_mesh64()
     vertices = mesh.vert_properties[:, :3]
@@ -868,10 +904,13 @@ def sculta_compose(steps: Annotated[list[Part], Field(min_length=1,max_length=64
     if format == "stl":
         # Report the geometry written to disk, including float32 rounding.
         vertices = stl_points(vertices)
-        result = validate_mesh(vertices, faces)
+        _, volume = validate_mesh_with_volume(vertices, faces)
+    else:
+        # A nonzero total volume does not rule out collapsed world-space faces.
+        check_triangle_areas(vertices, faces)
     data = encode_mesh(format, vertices, faces)
     saved = save("assembly",format,vertices,faces,data)
-    return PartResult(**saved.model_dump(), volume=result.volume())
+    return PartResult(**saved.model_dump(), volume=volume)
 
 
 class Binding(BaseModel, extra="forbid"):
@@ -989,29 +1028,32 @@ class ProcessResult(ModelResult):
 
 
 def validate_mesh(points, triangles):
+    return validate_mesh_with_volume(points, triangles)[0]
+
+
+def validate_mesh_with_volume(points, triangles):
+    """Return the world-space solid and the volume used to validate it."""
     if not len(triangles) or not np.isfinite(points).all():
         raise ValueError("Invalid output mesh")
     if any(edge_counts(np.asarray(triangles, dtype=np.int64), len(points))):
         raise ValueError("Mesh must be closed and consistently oriented")
-    for normals in triangle_normals(points, triangles):
-        if not np.all(np.any(normals != 0, axis=1)):
-            raise ValueError("Degenerate triangles detected")
+    check_triangle_areas(points, triangles)
     solid = md.Manifold(md.Mesh64(np.ascontiguousarray(points, dtype=np.float64),
                                   np.ascontiguousarray(triangles, dtype=np.uint64)))
-    check_solid(solid)
-    return solid
+    return solid, check_solid(solid)
 
 
 def save_processed(name, fmt, p, f, original_count, patches=0, source=None, limit=None):
     if fmt == "stl":
         # Validate the coordinates actually represented by binary STL.
         p = stl_points(p)
-    solid = validate_mesh(p, f)
+    solid, volume = validate_mesh_with_volume(p, f)
     change = None
     if source is not None:
-        if sorted(x.genus() for x in source.decompose()) != sorted(x.genus() for x in solid.decompose()):
+        original, source_volume = source
+        if sorted(x.genus() for x in original.decompose()) != sorted(x.genus() for x in solid.decompose()):
             raise ValueError("Reduction changed shell topology. Increase target_triangles.")
-        change = abs(solid.volume()/source.volume()-1)
+        change = abs(volume/source_volume-1)
         if change > limit:
             raise ValueError(f"Volume change {change:.3%} exceeds {limit:.3%}. Increase target_triangles.")
     data = encode_mesh(fmt, p, f)
@@ -1019,7 +1061,7 @@ def save_processed(name, fmt, p, f, original_count, patches=0, source=None, limi
         raise ValueError("Output exceeds the inspection limit. Choose STL or reduce triangle count.")
     result = save(name, fmt, p, f, data)
     return ProcessResult(**result.model_dump(), original_triangles=original_count,
-                         added_patch_triangles=patches, volume=solid.volume(),
+                         added_patch_triangles=patches, volume=volume,
                          relative_volume_change=change)
 
 
@@ -1041,7 +1083,7 @@ def sculta_simplify(filename: str, target_triangles: Annotated[int, Field(ge=4, 
     Reject changed shell genera or excessive absolute relative volume change (default 2%).
     Use a basename in the output directory. Saves a new file."""
     p, f = analysis_mesh(filename)
-    source = validate_mesh(p, f)
+    source = validate_mesh_with_volume(p, f)
     points, faces = simplify_mesh(p, f, target_triangles)
     return save_processed("lod", format, points, faces, len(f), source=source, limit=max_volume_change)
 
@@ -1151,7 +1193,7 @@ def export_component(name, fmt, solid, **metadata):
 
 def encode_plate(solid):
     """Use the same float32-representable geometry in both exchange files."""
-    check_solid(solid)
+    volume = check_solid(solid)
     mesh = solid.to_mesh64()
     try:
         points = stl_points(mesh.vert_properties[:, :3])
@@ -1159,11 +1201,11 @@ def encode_plate(solid):
         raise ValueError("Plate vertices merge at STL/3MF precision. "
                          "Set include_models=false to export drawings without meshes.") from exc
     faces = np.asarray(mesh.tri_verts, dtype=np.int64)
-    checked = validate_mesh(points, faces)
-    if not math.isclose(checked.volume(), solid.volume(), rel_tol=1e-5):
+    _, written_volume = validate_mesh_with_volume(points, faces)
+    if not math.isclose(written_volume, volume, rel_tol=1e-5):
         raise ValueError("Plate volume changed at STL precision")
     return {"stl":encode_mesh("stl", points, faces),
-            "3mf":three_mf.package(points, faces)}, checked.volume()
+            "3mf":three_mf.package(points, faces)}, written_volume
 
 
 planetary_motion.register(server, write_output)

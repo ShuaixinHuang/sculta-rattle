@@ -89,6 +89,16 @@ async def exercise(folder):
         measured = await inspect(Path(shifted["path"]).name)
         assert shifted["dimensions_xyz"] == measured["dimensions_xyz"]
         assert math.isclose(shifted["volume"], measured["volume"])
+        # Measure the stored vertices, including float32 rounding for STL.
+        for fmt, center, side, written in [("obj", -1e12, 2**-12, 2**-12),
+                                           ("stl", 1e7, 2.6, 2)]:
+            cube = await compose([dict(op="base", shape="box", dimensions=[side]*3,
+                                       translate=[center]*3)], fmt)
+            measured = await inspect(Path(cube["path"]).name)
+            assert measured["bounds_min"] == [center-written/2]*3
+            assert measured["dimensions_xyz"] == [written]*3
+            assert math.isclose(cube["volume"], written**3, rel_tol=1e-12)
+            assert math.isclose(cube["volume"], measured["volume"], rel_tol=1e-12)
         meta = await compose(flange)
         area = 32*math.sin(math.tau/64)
         expected = area*(40**2*8 + 18**2*11 - 8**2*19 - 6*3**2*8)
@@ -364,7 +374,40 @@ async def exercise(folder):
         moved = await compose([dict(op="base", shape="model", filename=Path(ring["path"]).name,
                                     translate=[x,y,z])])
         name = Path(moved["path"]).name
+        assert math.isclose(moved["volume"], 192, rel_tol=1e-12)
         assert math.isclose((await inspect(name))["volume"], 192)
+        # A tool inside the existing opening must not count as a fresh cut.
+        before = set(folder.iterdir())
+        empty_cut = await client.call_tool("sculta_compose", dict(steps=[
+            dict(op="base", shape="model", filename=name),
+            dict(op="difference", shape="hole", dimensions=[0.5,4], translate=[x,y,z+1])]))
+        assert empty_cut.isError and "no effect" in str(empty_cut.content)
+        assert set(folder.iterdir()) == before
+
+        # A narrow hole can change the volume by only a few ULPs.
+        tiny = await compose([dict(op="base", shape="box", dimensions=[10,10,2]),
+                              dict(op="difference", shape="hole", dimensions=[1e-7,2.1],
+                                   translate=[0,0,1])])
+        assert (await inspect(Path(tiny["path"]).name))["surface_area"] > 280
+
+        # Machine the stock in place. The smaller cutters used to leave
+        # coincident vertices when restoring the original coordinates.
+        for radius, entry in [(1,1), (0.1,1.01)]:
+            drilled = await compose([
+                dict(op="base", shape="box", dimensions=[10,10,2], translate=[x,y,z]),
+                dict(op="difference", shape="hole", dimensions=[radius,4], translate=[x-2,y,z+entry],
+                     copies=2, pitch=[4,0,0], segments=64)])
+            drilled_name = Path(drilled["path"]).name
+            info = await inspect(drilled_name)
+            assert info["solid_check_passed"] and info["degenerate_triangles"] == 0
+            assert info["bounds_min"] == [x-5,y-5,z-1] and info["bounds_max"] == [x+5,y+5,z+1]
+            assert math.isclose(drilled["volume"], info["volume"], rel_tol=1e-12)
+            # At 1e12 the written coordinates are spaced about 0.00012 apart.
+            net = 100 - 2*area*radius**2
+            assert math.isclose(info["volume"], 2*net, abs_tol=0.001)
+            holes = (await invoke("section", filename=drilled_name, offset=z)).structuredContent
+            assert holes["contours"] == 3 and math.isclose(holes["area"], net, abs_tol=0.0005)
+
         cut = (await invoke("section", filename=name, offset=z)).structuredContent
         assert cut["contours"] == 2 and cut["dimensions_uv"] == [10,10]
         assert cut["area"] == 96 and cut["perimeter"] == 48
