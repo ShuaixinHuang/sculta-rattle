@@ -1,6 +1,7 @@
 """Processing for Sculta's local MCP tools. All geometry stays in source units."""
 # SPDX-License-Identifier: GPL-3.0-or-later
 import io
+import math
 import numpy as np
 from PIL import Image, ImageDraw
 
@@ -14,6 +15,13 @@ def arrays(vertices, faces, limit=100000):
     triangles = np.asarray([(f[0], f[i], f[i+1]) for f in faces
                             for i in range(1, len(f)-1)], dtype=np.int64)
     return points, triangles
+
+
+def measurement_origin(lo, hi):
+    # Subtracting the nearer endpoint is exact when the interval is no
+    # wider than its distance from zero. Leave axes near zero untouched.
+    nearest = np.clip(0., lo, hi)
+    return np.where(np.abs(nearest) >= hi - lo, nearest, 0.)
 
 
 def repair_mesh(points, triangles, fill):
@@ -44,7 +52,11 @@ def repair_mesh(points, triangles, fill):
     if np.any(labels != labels[0]):
         raise ValueError("Repair one connected shell at a time to preserve internal cavities. "
                          "Shells touching only at a vertex are separate.")
-    if mesh.volume < 0:
+    # Each dot product is six times a signed tetrahedron volume. A common
+    # origin near the shell keeps large translations out of the sum.
+    origin = measurement_origin(*mesh.bounds)
+    offsets = mesh.triangles[:, 0] - origin
+    if math.fsum(np.einsum("ij,ij->i", offsets, mesh.triangles_cross)) < 0:
         mesh.invert()
     return np.asarray(mesh.vertices), np.asarray(mesh.faces), len(mesh.faces)-before
 

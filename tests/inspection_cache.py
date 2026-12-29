@@ -197,6 +197,32 @@ class InspectionCacheTest(unittest.TestCase):
                 mcp.sculta_section(self.file.name, offset=0.0625, format=fmt)
         self.assertEqual(list(self.folder.iterdir()), [self.file])
 
+    def test_repair_orientation_at_large_offsets(self):
+        # These edges are exactly one coordinate step along X. Summing signed
+        # volume in world coordinates can give zero for either winding.
+        faces = np.array([[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]])
+        for x in (-1e15, 1e12):
+            side = np.spacing(abs(x))
+            points = np.vstack((np.zeros(3), np.eye(3))) * side + [x, 0., 0.]
+            for inward, fill in product((True, False), repeat=2):
+                with self.subTest(x=x, inward=inward, fill=fill):
+                    shell = faces[:, ::-1] if inward else faces
+                    if fill:
+                        shell = shell[:-1]
+                    # An unused point at zero must not influence orientation.
+                    data = mcp.encode_mesh("obj", np.vstack((points, np.zeros(3))), shell)
+                    self.file.write_bytes(data)
+                    result = mcp.sculta_repair(self.file.name, fill_small_holes=fill)
+                    self.assertEqual(self.file.read_bytes(), data)
+                    self.assertEqual(result.added_patch_triangles, int(fill))
+                    saved = Path(result.path).name
+                    repaired, _ = mcp.read_model(saved)
+                    self.assertCountEqual(map(tuple, repaired), map(tuple, points))
+                    report = mcp.sculta_inspect(saved)
+                    self.assertTrue(report.solid_check_passed)
+                    np.testing.assert_allclose([result.volume, report.volume], side**3 / 6,
+                                               rtol=1e-14, atol=0)
+
     def test_coincident_obj_vertices_keep_distinct_indices(self):
         self.file.write_bytes(b"v -6 1 2\nv -4 1 2\nv -6 4 2\nv -6 4 2\nf 1 2 3\nf 2 1 4\n")
         report = mcp.sculta_inspect(self.file.name, (2, 3, 0))
