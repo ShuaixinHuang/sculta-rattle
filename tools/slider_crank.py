@@ -49,23 +49,37 @@ class Sample(NamedTuple):
 
 def sample(radius, rod, rpm, start_deg, t):
     angle = start_deg + 6*rpm*t
-    theta = math.radians(angle % 360)
+    # Measure from the nearest quadrant so small offsets survive in either
+    # direction and the pin lies exactly on the axes at multiples of 90 degrees.
+    quadrant = round(angle/90)
+    theta = math.radians(angle - 90*quadrant)
+    c, s = radius*math.cos(theta), radius*math.sin(theta)
+    x, y = ((c, s), (-s, c), (-c, -s), (s, -c))[quadrant % 4]
     omega = math.tau*rpm/60
-    x, y = radius*math.cos(theta), radius*math.sin(theta)
-    if angle % 180 == 0:
-        # Keep both dead centers exact despite sin(pi) roundoff.
-        y = 0.0
-    # Horizontal projection of the rod. Factor to retain precision near vertical.
-    q = math.sqrt((rod-abs(y))*(rod+abs(y)))
-    dq = -x*y/q
-    ddq = (y*y-x*x-dq*dq)/q
-    # Rationalize the travel near the left limit to avoid cancellation.
+    gap = rod - radius
+    delta = gap*(rod + radius)
+    # The horizontal rod projection satisfies q² - x² = rod² - radius².
+    # Using x retains the offset near vertical even when abs(y) rounds to radius.
+    q = math.sqrt(delta + x*x) if y else rod
     if x < 0:
-        travel = y*y * 2*(rod-radius)/((radius-x)*(q+rod-radius-x))
+        # Rationalize both radius+x and slider-gap at the left dead center.
+        travel = (y*y/(radius-x)) * (2*gap/(q-x+gap))
+        slider = gap + travel
+    elif x >= radius/2:
+        # Here rod-q is at most radius/2. Subtracting it from each position
+        # is well conditioned and keeps both within the right travel limit.
+        shortening = y*y/(rod+q)
+        slider = rod+x-shortening
+        travel = radius+x-shortening
     else:
-        travel = radius+x-y*y/(rod+q)
-    return Sample(t, angle, x, y, x+q, travel,
-                  omega*(dq-y), omega**2*(ddq-x))
+        # Near vertical the shortening can approach the full crank radius.
+        slider = q+x
+        travel = (radius+x)*((gap+slider)/(rod+q))
+    # d(slider)/d(angle) = -y * slider/q, with the angle in radians.
+    ratio = slider/q
+    velocity = -omega*y*ratio
+    acceleration = omega*(omega*(y*y*delta/q**3 - x*ratio))
+    return Sample(t, angle, x, y, slider, travel, velocity, acceleration)
 
 
 def render(samples, radius, rod, speeds):

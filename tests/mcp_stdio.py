@@ -582,6 +582,42 @@ async def exercise(folder):
         assert math.isclose(samples[0]["acceleration"], -12.5*math.tau**2)
         for s in samples:
             assert math.isclose(math.hypot(s["slider_x"]-s["pin_x"], s["pin_y"]), 40)
+
+        async def slider_cycle(radius, rod, start, rpm):
+            result = (await invoke("slider_crank", crank_radius=radius, rod_length=rod,
+                                   start_deg=start, rpm=rpm, seconds=1, fps=12, video=False)).structuredContent
+            with Path(result["csv_path"]).open(newline="") as stream:
+                return [{k:float(v) for k,v in row.items()} for row in csv.DictReader(stream)]
+
+        # At 120 degrees, expand in the one-ulp length difference d. Terms
+        # beyond first order are negligible compared with the relative tolerance.
+        rod = math.nextafter(1., math.inf)
+        d = rod - 1
+        close = await slider_cycle(1, rod, 0, 60)
+        s = close[4]
+        assert math.isclose(s["slider_x"], 2*d, rel_tol=1e-12)
+        assert math.isclose(s["displacement"], d, rel_tol=1e-12)
+        assert math.isclose(s["velocity"], -2*math.sqrt(3)*math.tau*d, rel_tol=1e-12)
+        assert math.isclose(s["acceleration"], 14*math.tau**2*d, rel_tol=1e-12)
+        assert close[3]["pin_x"] == close[9]["pin_x"] == 0
+        assert close[6]["slider_x"] == d and close[6]["velocity"] == 0
+
+        # Just past vertical, pin_y rounds to 1 but pin_x still affects the rod.
+        offset = 2**-21
+        a = math.radians(offset)
+        q = math.sqrt(a*a + 2*d)
+        s = (await slider_cycle(1, rod, 90+offset, -60))[0]
+        assert math.isclose(s["slider_x"], q-a, rel_tol=1e-12)
+        assert math.isclose(s["displacement"], q-a-d, rel_tol=1e-12)
+        assert math.isclose(s["velocity"], math.tau*(1-a/q), rel_tol=1e-12)
+        assert math.isclose(s["acceleration"], math.tau**2*2*d/q**3, rel_tol=1e-12)
+        # Travel near the left limit can be much smaller than one ulp of slider_x.
+        r = .0002
+        s = (await slider_cycle(r, 1e5, 180+offset, 60))[0]
+        assert math.isclose(s["displacement"], r*a*a/2*(1-r/1e5), rel_tol=1e-12)
+        limits = await slider_cycle(1, 1.2, 1e-7, 60)
+        assert all(0 <= row["displacement"] <= 2 for row in limits)
+        assert all(1.2-1 <= row["slider_x"] <= 1.2+1 for row in limits)
         before = set(folder.iterdir())
         reverse = (await invoke("slider_crank", crank_radius=10, rod_length=40,
                                 rpm=-60, seconds=1, fps=12, video=False,
