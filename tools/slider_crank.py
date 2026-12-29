@@ -22,12 +22,16 @@ class GearStage(BaseModel):
 
 def transmission(rpm, stages):
     """Compound external pairs. The driven gear shares the next driver's shaft."""
+    # Keep the decimal input and tooth ratios exact for the 120 rpm limit.
+    speed = Fraction(str(rpm))
     ratio = Fraction(1)
     speeds = [rpm]
     for pair in stages:
-        ratio *= Fraction(-pair.driven, pair.driver)
-        speeds.append(rpm / float(ratio))
-    if not speeds[-1] or abs(speeds[-1]) > 120 or not math.isfinite(60/abs(speeds[-1])):
+        stage = Fraction(-pair.driven, pair.driver)
+        ratio *= stage
+        speed /= stage
+        speeds.append(float(speed))
+    if not speeds[-1] or abs(speed) > 120 or not math.isfinite(60/abs(speeds[-1])):
         raise ValueError("Adjust input speed or gearing for a nonzero crank speed up to 120 rpm")
     return speeds, abs(float(ratio))
 

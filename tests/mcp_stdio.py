@@ -515,6 +515,24 @@ async def exercise(folder):
                                export_csv=False)).structuredContent
         assert single["crank_rpm"] == -30
         before = set(folder.iterdir())
+        # The limit applies to the final shaft, in either direction.
+        for tool, dimensions, gears, shafts in [
+            ("slider_crank", dict(crank_radius=10, rod_length=40), [(40, 28)], [84, -120]),
+            ("four_bar", dict(ground=80, crank=20, coupler=75, output=55), [(25, 18)], [-86.4, 120]),
+            ("cam", dict(base_radius=20, lift=10), [(40, 20), (20, 28)], [84, -168, 120]),
+        ]:
+            pairs = [dict(driver=a, driven=b) for a, b in gears]
+            result = (await invoke(tool, **dimensions, rpm=shafts[0], gear_stages=pairs,
+                                   video=False, export_csv=False)).structuredContent
+            assert result["shaft_rpm"] == shafts and result["period_seconds"] == 0.5
+            assert result["cam_rpm" if tool == "cam" else "crank_rpm"] == shafts[-1]
+        # Both exceed the limit, even though the second speed rounds to -120.0.
+        for rpm, driver, driven in [(math.nextafter(62, math.inf), 60, 31),
+                                    (103.63636363636364, 22, 19)]:
+            rejected = await client.call_tool("sculta_slider_crank", dict(
+                crank_radius=10, rod_length=40, rpm=rpm, video=False,
+                gear_stages=[dict(driver=driver, driven=driven)]))
+            assert rejected.isError and "120 rpm" in str(rejected.content), rejected.content
         for invalid in (stages*3, [dict(driver=40, driven=20)], [dict(driver=0, driven=20)]):
             assert (await client.call_tool("sculta_slider_crank", dict(
                 crank_radius=10, rod_length=40, rpm=120, gear_stages=invalid))).isError
