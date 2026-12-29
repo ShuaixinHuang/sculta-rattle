@@ -47,14 +47,18 @@ class Sample(NamedTuple):
     acceleration: float
 
 
-def sample(radius, rod, rpm, start_deg, t):
-    angle = start_deg + 6*rpm*t
+def crank_pin(radius, angle):
     # Measure from the nearest quadrant so small offsets survive in either
     # direction and the pin lies exactly on the axes at multiples of 90 degrees.
     quadrant = round(angle/90)
     theta = math.radians(angle - 90*quadrant)
     c, s = radius*math.cos(theta), radius*math.sin(theta)
-    x, y = ((c, s), (-s, c), (-c, -s), (s, -c))[quadrant % 4]
+    return ((c, s), (-s, c), (-c, -s), (s, -c))[quadrant % 4]
+
+
+def sample(radius, rod, rpm, start_deg, t):
+    angle = start_deg + 6*rpm*t
+    x, y = crank_pin(radius, angle)
     omega = math.tau*rpm/60
     gap = rod - radius
     delta = gap*(rod + radius)
