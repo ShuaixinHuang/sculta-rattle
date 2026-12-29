@@ -165,10 +165,10 @@ function render(){
   }
   update();
 }
-function home(){yaw=-.58;pitch=.46;zoom=1;draw()}
-$('home').onclick=home;
+function resetView(){yaw=-.58;pitch=.46;zoom=1}
+$('home').onclick=()=>{resetView();draw()};
 $('reset').onclick=()=>{delete dims[kind];render()};
-$('model').onchange=e=>{kind=e.target.value;home();render()};
+$('model').onchange=e=>{kind=e.target.value;resetView();render()};
 $('lang').onclick=()=>{en=!en;render()};
 $('wire').onclick=()=>{wire=!wire;$('wire').textContent=wire?text('实体','Solid'):text('线框','Wireframe');draw()};
 function download(data,extension,type){
