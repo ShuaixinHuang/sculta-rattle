@@ -806,6 +806,11 @@ def from_mesh(points, triangles):
     return solid
 
 
+def solid_origin(solid):
+    lo, hi = np.asarray(solid.bounding_box()).reshape(2, 3)
+    return measurement_origin(lo, hi)
+
+
 def check_solid(solid):
     """Validate a solid and return its signed volume without moving the model."""
     if solid.status() != md.Error.NoError or solid.is_empty():
@@ -814,8 +819,7 @@ def check_solid(solid):
         raise ValueError("Exceeded triangle budget")
     # Measure the evaluated geometry near zero, preserving coordinate rounding
     # from transforms and leaving the original solid in place for later steps.
-    lo, hi = np.asarray(solid.bounding_box()).reshape(2, 3)
-    origin = measurement_origin(lo, hi)
+    origin = solid_origin(solid)
     local = solid.translate((-origin).tolist()) if origin.any() else solid
     volume = local.volume()
     if not math.isfinite(volume) or volume <= 0:
@@ -1084,7 +1088,8 @@ def sculta_simplify(filename: str, target_triangles: Annotated[int, Field(ge=4, 
     Use a basename in the output directory. Saves a new file."""
     p, f = analysis_mesh(filename)
     source = validate_mesh_with_volume(p, f)
-    points, faces = simplify_mesh(p, f, target_triangles)
+    # The validated solid excludes unreferenced OBJ vertices from its bounds.
+    points, faces = simplify_mesh(p, f, target_triangles, origin=solid_origin(source[0]))
     return save_processed("lod", format, points, faces, len(f), source=source, limit=max_volume_change)
 
 

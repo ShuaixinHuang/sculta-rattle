@@ -49,14 +49,19 @@ def repair_mesh(points, triangles, fill):
     return np.asarray(mesh.vertices), np.asarray(mesh.faces), len(mesh.faces)-before
 
 
-def simplify_mesh(points, triangles, target):
+def simplify_mesh(points, triangles, target, *, origin=(0., 0., 0.)):
     import fast_simplification
     if not 4 <= target < len(triangles):
         raise ValueError("Choose a triangle target between 4 and the original count minus one")
-    p, f = fast_simplification.simplify(points.copy(), triangles.astype(np.int32),
-                                         target_count=target)
+    # Keep large translations out of the squared plane errors. Subtraction
+    # also provides the private working copy needed by the simplifier.
+    shifted = any(origin)
+    local = points - origin if shifted else points.copy()
+    p, f = fast_simplification.simplify(local, triangles.astype(np.int32), target_count=target)
     if len(f) >= len(triangles) or len(f) < 4:
         raise ValueError("No usable reduction. Try a higher target.")
+    if shifted:
+        p += origin
     return p, f
 
 
