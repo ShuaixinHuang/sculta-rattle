@@ -249,7 +249,29 @@ async def exercise(folder):
         assert 4 <= reduced["triangles"] < sphere["triangles"]
         assert reduced["relative_volume_change"] <= .02
         assert (await inspect(Path(reduced["path"]).name))["solid_check_passed"]
+        # Large world coordinates can distort individual vertices even when
+        # the total volume stays within tolerance. Check the saved surface.
+        center = [1e12, -1e12, 1e12]
+        far = await compose([dict(op="base", shape="sphere", dimensions=[5],
+                                  segments=64, translate=center)])
+        far_path = Path(far["path"])
+        with far_path.open("a") as stream:
+            stream.write("v 0 0 0\n")  # An unused vertex must not affect the reduction.
+        lod = (await invoke("simplify", filename=far_path.name, target_triangles=1500)).structuredContent
+        saved = Path(lod["path"])
+        report = await inspect(saved.name)
+        assert report["solid_check_passed"] and report["triangles"] < far["triangles"]
+        assert math.isclose(lod["volume"], report["volume"])
+        assert lod["relative_volume_change"] < .005
+        with saved.open() as stream:
+            for line in stream:
+                if line.startswith("v "):
+                    assert abs(math.dist(center, map(float, line.split()[1:])) - 5) < .03
         before = set(folder.iterdir())
+        rejected = await client.call_tool("sculta_simplify", dict(
+            filename=far_path.name, target_triangles=1500, format="stl"))
+        assert rejected.isError and "STL precision" in str(rejected.content)
+        assert set(folder.iterdir()) == before
         rejected = await client.call_tool("sculta_simplify", dict(
             filename=sphere_name, target_triangles=100, max_volume_change=0))
         assert rejected.isError and set(folder.iterdir()) == before
