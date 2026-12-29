@@ -1192,7 +1192,7 @@ if __name__ == "__main__":
     parser.add_argument("--output-dir", type=Path, default=OUTPUT)
     OUTPUT = parser.parse_args().output_dir.resolve()
     if sys.platform == "win32":
-        # Loading the native BLAS module during the first trimesh repair can
-        # block the Windows stdio server. Initialize it before serving requests.
-        import scipy.linalg
+        # Load the repair dependencies before Windows stdio starts. Importing
+        # trimesh during a request can block on native SciPy modules beyond BLAS.
+        import trimesh
     server.run(transport="stdio")
