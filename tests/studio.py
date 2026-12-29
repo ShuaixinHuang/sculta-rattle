@@ -77,11 +77,33 @@ with TemporaryDirectory() as tmp, sync_playwright() as pw:
     page.click('#home')
     models = page.locator('option').evaluate_all('opts=>opts.map(o=>o.value)')
     assert len(models) == 11
+    # Count only draws during the change handler. A later resize may repaint.
+    draws = page.evaluate("""() => {
+        const select = document.querySelector('#model');
+        const home = [yaw, pitch, zoom], paint = draw, frames = [];
+        orbit(.2, .1, 1.25);
+        draw = () => { frames.push(polys.length); paint(); };
+        try {
+            select.value = 'Kite';
+            select.dispatchEvent(new Event('change'));
+        } finally { draw = paint; }
+        return {frames, faces: polys.length, reset: [yaw, pitch, zoom].every((v,i) => v === home[i])};
+    }""")
+    assert draws['reset'] and draws['frames'] == [draws['faces']], draws
     for name in models:
         print("Testing", name, flush=True)
         # Space out downloads to avoid Chromium throttling rapid batches.
         page.wait_for_timeout(350)
         page.select_option('#model', name)
+        # Let slow software renderers present the new preview before starting
+        # the separate five-second click and download timeouts.
+        page.wait_for_function("""async name => {
+            const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
+            await frame();
+            await frame();
+            return document.querySelector('#name').textContent === name.toUpperCase()
+                && !document.querySelector('#save').disabled && !document.querySelector('#stl').disabled;
+        }""", arg=name, timeout=30000)
         with page.expect_download() as event:
             page.click('#save')
         data = event.value.path().read_bytes()
