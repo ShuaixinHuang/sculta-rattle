@@ -5,7 +5,7 @@ import numpy as np
 import base64
 import json
 from mcp.types import CallToolResult, TextContent, ImageContent
-from mesh_ops import arrays, render_views, repair_mesh, simplify_mesh
+from mesh_ops import arrays, measurement_origin, render_views, repair_mesh, simplify_mesh
 from section_export import section_bytes
 from assembly_motion import sweep
 from assembly import Axis, Instance, place, check_pairs, layout, export_geometry, bill
@@ -521,13 +521,6 @@ def referenced_bounds(points, triangles):
     lo = np.array([axis.min(where=mask, initial=np.inf) for axis in points.T])
     hi = np.array([axis.max(where=mask, initial=-np.inf) for axis in points.T])
     return lo, hi, unused
-
-
-def measurement_origin(lo, hi):
-    # Subtracting the nearer endpoint is exact when the interval is no
-    # wider than its distance from zero. Leave axes near zero untouched.
-    nearest = np.clip(0., lo, hi)
-    return np.where(np.abs(nearest) >= hi - lo, nearest, 0.)
 
 
 def triangle_normals(points, triangles):
