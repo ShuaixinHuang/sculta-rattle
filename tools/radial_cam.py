@@ -27,21 +27,42 @@ class Sample(NamedTuple):
 
 def law(angle, lift, rise, hold, fall):
     """Return travel and its first two derivatives per radian."""
-    phase = angle % 360
-    if phase < rise:
-        u, span, sign = phase/rise, rise, 1
-    elif phase < rise+hold:
+    # Keep the endpoints in the input cycle. A tiny negative angle can
+    # round to 360 degrees when reduced modulo one turn.
+    start = (angle//360)*360
+    top = start+rise
+    back = top+hold
+    end = back+fall
+    if angle < top:
+        to_low, to_high = angle-start, top-angle
+        span, sign = rise, 1
+    elif angle < back:
         return lift, 0., 0.
-    elif phase < rise+hold+fall:
-        u, span, sign = (phase-rise-hold)/fall, fall, -1
+    elif angle < end:
+        to_low, to_high = end-angle, angle-back
+        span, sign = fall, -1
     else:
         return 0., 0., 0.
+
+    # Measure from the nearer endpoint, reflecting the sine about the
+    # quarter stroke so acceleration also vanishes exactly at midstroke.
+    offset = min(to_low, to_high)
+    x = math.tau*(offset/span)
+    sine = math.sin(math.tau*(min(offset, span/2-offset)/span))
+    if x < .25:
+        # x - sin(x) through x^11 avoids cancellation near either dwell.
+        z = x*x
+        factor = 1/6 - z*(1/120 - z*(1/5040 - z*(1/362880 - z/39916800)))
+        travel = lift*x*z*(factor/math.tau)
+    else:
+        travel = lift*((x-sine)/math.tau)
     beta = math.radians(span)
-    a = math.tau*u
-    travel = u-math.sin(a)/math.tau
-    return (lift*(travel if sign == 1 else 1-travel),
-            sign*lift*(1-math.cos(a))/beta,
-            sign*lift*math.tau*math.sin(a)/beta**2)
+    half_sine = math.sin(x/2)
+    slope = sign*2*lift*half_sine*half_sine/beta
+    second = lift*math.tau*sine/beta**2
+    if to_high < to_low:
+        return lift-travel, slope, -second
+    return travel, slope, second
 
 
 def render(rows, profile, base, lift):
