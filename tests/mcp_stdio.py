@@ -906,12 +906,38 @@ async def exercise(folder):
             above = (await invoke("section", filename=name, offset=2.999+1e-6)).structuredContent
             assert (below["contours"], above["contours"]) == (1, 3)
             assert math.isclose(below["area"]-above["area"], cut_area, abs_tol=1e-6)
-        # At this offset float32 cannot distinguish all vertices of the bore.
+        # Distinct float32 endpoints can still turn a 0.001 mm cut into
+        # 0.001953125 mm. Reject the mesh without losing drawing-only export.
+        narrow = dict(x=9999, y=5, width=.001, height=2, depth=1)
+        long_plate = dict(width=10000, depth=10, thickness=3, holes=[])
+        drawing_only = (await invoke("plate_drawing", **long_plate, pockets=[narrow])).structuredContent
+        assert set(drawing_only["paths"]) == {"pdf", "dxf", "csv"}
+        with open(drawing_only["paths"]["csv"], newline="") as stream:
+            assert float(next(csv.DictReader(stream))["width_mm"]) == .001
+        near = (await invoke("plate_drawing", **long_plate, pockets=[dict(narrow, x=1)],
+                             include_models=True)).structuredContent
+        assert math.isclose(300000-near["mesh_volume_mm3"], .002, abs_tol=1e-6)
         before = set(folder.iterdir())
+        for args in [
+            dict(long_plate, pockets=[narrow]),
+            dict(width=10, depth=10000, thickness=3, holes=[],
+                 pockets=[dict(x=5, y=9999, width=2, height=.001, depth=1)]),
+            dict(width=10, depth=10, thickness=9999.98, holes=[dict(x=5, y=5, diameter=1, depth=.001)]),
+            dict(long_plate, holes=[dict(x=9998, y=5, diameter=1.001, recess="counterbore",
+                                         outer=2, recess_depth=1)]),
+            dict(long_plate, holes=[dict(x=9998, y=5, diameter=1, recess="countersink",
+                                         outer=2.001, recess_depth=1)]),
+            dict(width=10, depth=10, thickness=9999.98,
+                 holes=[dict(x=5, y=5, diameter=1, recess="counterbore", outer=2, recess_depth=.001)]),
+        ]:
+            rejected = await client.call_tool("sculta_plate_drawing", dict(args, include_models=True))
+            assert rejected.isError and "include_models=false" in str(rejected.content), rejected.content
+            assert set(folder.iterdir()) == before
+        # The diameter still rounds correctly but some ring vertices coincide.
         tiny_bore = dict(width=10000, depth=10, thickness=3,
-                         holes=[dict(x=9995,y=5,diameter=.001)], include_models=True)
+                         holes=[dict(x=9995,y=5,diameter=.002)], include_models=True)
         rejected = await client.call_tool("sculta_plate_drawing", tiny_bore)
-        assert rejected.isError and "STL/3MF precision" in str(rejected.content)
+        assert rejected.isError and "vertices merge" in str(rejected.content)
         assert set(folder.iterdir()) == before
         for bad in [dict(x=80,y=24,diameter=2), dict(x=38,y=24,diameter=8),
                     dict(x=20,y=20,diameter=8,depth=20),

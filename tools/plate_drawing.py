@@ -288,6 +288,30 @@ def sheet(width, depth, thickness, holes, tolerance):
     return data.getvalue()
 
 
+def check_mesh_dimensions(index, feature, thickness):
+    """Check cut spans at the drawing's 0.001 mm resolution before meshing."""
+    from numpy import float32
+
+    def span(label, lo, hi):
+        # Both files store rounded endpoints. Distinct vertices alone do not
+        # guarantee that their separation still matches the dimension callout.
+        written = float(float32(hi)) - float(float32(lo))
+        if round(written, 3) != round(hi-lo, 3):
+            raise ValueError(f"H{index} {label} changes from {number(hi-lo)} to {written:.9g} mm "
+                             "at STL/3MF precision. Set include_models=false for drawings only.")
+
+    # The pocket contour and 128-segment rings include their axis extrema.
+    for axis, center, size in zip("XY", (feature.x, feature.y), feature.size()):
+        span(f"{axis} span", center-size/2, center+size/2)
+        if isinstance(feature, Hole) and feature.recess:
+            r = feature.diameter/2
+            span(f"bore diameter along {axis}", center-r, center+r)
+    if feature.depth:
+        span("depth", thickness-feature.depth, thickness)
+    if isinstance(feature, Hole) and feature.recess:
+        span("recess depth", thickness-feature.recess_depth, thickness)
+
+
 def plate_solid(width, depth, thickness, features):
     """Z=0 is the bottom. Every cut starts at the top face."""
     import manifold3d as md
@@ -299,7 +323,8 @@ def plate_solid(width, depth, thickness, features):
     expected = width*depth*thickness
     # Area ratio for the inscribed regular polygon used by each circular cut.
     factor = math.sin(math.tau/segments)/(math.tau/segments)
-    for h in features:
+    for index, h in enumerate(features, 1):
+        check_mesh_dimensions(index, h, thickness)
         bottom = thickness-(h.depth or thickness)
         if isinstance(h, Pocket):
             contour = [(a,b) for a,b,_ in h.boundary()]
