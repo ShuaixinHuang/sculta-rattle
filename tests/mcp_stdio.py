@@ -581,6 +581,13 @@ async def exercise(folder):
         sparse.write_text(prefix + "v 0 0 0\nv -1 0 0\nv 0 -1 0\nv 0 0 -1\n"
                                    "f 1 3 2\nf 1 2 4\nf 1 4 3\nf 2 3 4\n"
                                    "f 6 7 8\nf 6 9 7\nf 6 8 9\nf 7 9 8\n")
+        # Welding the shared point must not turn two shells into one for repair.
+        before = set(folder.iterdir())
+        for fill in (False, True):
+            rejected = await client.call_tool("sculta_repair", dict(
+                filename=sparse.name, fill_small_holes=fill))
+            assert rejected.isError and "one connected shell" in str(rejected.content), rejected.content
+            assert set(folder.iterdir()) == before
         compact = (await invoke("3mf", filename=sparse.name)).structuredContent
         with ZipFile(compact["path"]) as archive:
             model = ElementTree.fromstring(archive.read("3D/3dmodel.model"))

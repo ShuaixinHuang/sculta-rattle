@@ -37,8 +37,13 @@ def repair_mesh(points, triangles, fill):
         trimesh.repair.fix_winding(mesh)
     if not mesh.is_watertight or not mesh.is_winding_consistent:
         raise ValueError("Open or nonmanifold mesh. Only small triangular or quad holes can be filled.")
-    if mesh.body_count != 1:
-        raise ValueError("Repair one connected shell at a time to preserve internal cavities")
+    # Welding can join separate shells at a vertex. Check connectivity across
+    # edges before using the total volume to orient the whole mesh.
+    labels = trimesh.graph.connected_component_labels(
+        mesh.face_adjacency, node_count=len(mesh.faces))
+    if np.any(labels != labels[0]):
+        raise ValueError("Repair one connected shell at a time to preserve internal cavities. "
+                         "Shells touching only at a vertex are separate.")
     if mesh.volume < 0:
         mesh.invert()
     return np.asarray(mesh.vertices), np.asarray(mesh.faces), len(mesh.faces)-before
