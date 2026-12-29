@@ -709,6 +709,9 @@ async def exercise(folder):
             assert math.isclose(cycle[i]["displacement"], travel, abs_tol=1e-10)
         assert math.isclose(cycle[2]["velocity"], 60)
         assert math.isclose(cycle[8]["velocity"], -60)
+        assert cycle[2]["acceleration"] == cycle[8]["acceleration"] == 0
+        for i, sign in [(1, 1), (3, -1), (7, -1), (9, 1)]:
+            assert math.isclose(cycle[i]["acceleration"], sign*90*math.tau)
         assert cycle[5]["velocity"] == cycle[5]["acceleration"] == 0
         assert cam["sampled_peak_pressure_deg"] == max(p["pressure_deg"] for p in cycle)
         back = (await invoke("cam", **cam_args, mesh="obj", video=False, start_deg=60,
@@ -718,6 +721,7 @@ async def exercise(folder):
             assert math.isclose(float(next(csv.DictReader(source))["velocity"]), -30)
         for item in (cam, back):
             assert (await inspect(Path(item["model"]["path"]).name))["solid_check_passed"]
+        await check_cam_precision(invoke)
         before = set(folder.iterdir())
         assert (await client.call_tool("sculta_cam", cam_args | {"rise_deg":200})).isError
         assert set(folder.iterdir()) == before
@@ -1028,6 +1032,38 @@ async def check_four_bar_precision(invoke):
     transmission = math.acos((r*(2*g-r)+o*o)/(2*g*o))
     assert math.isclose(rows[0]["output_deg"], math.degrees(out), rel_tol=1e-12)
     assert math.isclose(rows[0]["transmission_deg"], math.degrees(transmission), rel_tol=1e-12)
+
+
+async def check_cam_precision(invoke):
+    async def cycle(start, rpm, hold=60):
+        result = (await invoke("cam", base_radius=20, lift=10, start_deg=start,
+                               rpm=rpm, high_dwell_deg=hold, seconds=1, fps=12,
+                               video=False)).structuredContent
+        with Path(result["csv_path"]).open(newline="") as source:
+            rows = [{k:float(v) for k,v in row.items()} for row in csv.DictReader(source)]
+        return result, rows
+
+    # Near either low endpoint the leading terms of travel, slope and
+    # second derivative are cubic, quadratic and linear in the angular offset.
+    d = 2**-26
+    beta = math.radians(120)
+    for start, offset, direction, rpm, hold in [
+        (d, d, 1, 60, 60), (300-d, d, -1, 60, 60),
+        (-1e-15, 1e-15, -1, -60, 120),  # Return ends at the cycle boundary.
+    ]:
+        _, rows = await cycle(start, rpm, hold)
+        row = rows[0]
+        x = math.tau*offset/120
+        slope = direction*10*x**2/(2*beta)
+        omega = math.tau*rpm/60
+        assert math.isclose(row["displacement"], 10*x**3/(6*math.tau), rel_tol=1e-12)
+        assert math.isclose(row["velocity"], slope*omega, rel_tol=1e-12)
+        assert math.isclose(row["acceleration"], 10*math.tau*x*(omega/beta)**2, rel_tol=1e-12)
+        assert math.isclose(row["pressure_deg"], math.degrees(math.atan(abs(slope)/20)), rel_tol=1e-12)
+
+    result, rows = await cycle(0, d)
+    assert all(a["pressure_deg"] < b["pressure_deg"] for a, b in zip(rows, rows[1:]))
+    assert result["peak_seconds"] == rows[-1]["seconds"]
 
 
 if __name__ == "__main__":
