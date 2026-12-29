@@ -3,6 +3,7 @@ import asyncio
 import math
 import struct
 import sys
+import warnings
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -698,10 +699,41 @@ async def exercise(folder):
             if fmt == "stl":
                 again = (await invoke("3mf", filename=Path(out["path"]).name)).structuredContent
                 assert again["triangles"] == 12
+        # Follow the relationship, even with mixed case and a different default model.
+        rels, mesh = "_rels/.rels", "3D/3dmodel.model"
+        cm_mesh = entries[mesh].replace(b"millimeter", b"centimeter")
+        with ZipFile(folder/"mixed.3mf", "w") as archive:
+            archive.writestr("[Content_Types].xml", entries["[Content_Types].xml"])
+            archive.writestr("_RELS/.Rels", entries[rels].replace(b"/3D/3dmodel.model", b"3D/Parts/K.model"))
+            archive.writestr(mesh, cm_mesh)
+            archive.writestr("3D/Parts/\u212a.model", cm_mesh)  # Kelvin sign is not ASCII K.
+            archive.writestr("3d/parts/k.MODEL", entries[mesh])
+        for fmt in ("obj", "stl"):
+            mixed = (await invoke("3mf", filename="mixed.3mf", format=fmt)).structuredContent
+            report = await inspect(Path(mixed["path"]).name, expected_xyz=[40,24,12])
+            assert report["dimensions_match"] and math.isclose(report["volume"], 11520)
+        # Duplicate entries must fail even when one spelling matches exactly.
+        for key, data in ((mesh, cm_mesh), (rels, entries[rels])):
+            for alias in (key, key.swapcase()):
+                with ZipFile(folder/"duplicate.3mf", "w") as archive:
+                    for part, payload in entries.items():
+                        archive.writestr(part, payload)
+                    with warnings.catch_warnings():
+                        warnings.filterwarnings("ignore", "Duplicate name:", UserWarning)
+                        archive.writestr(alias, data)
+                before = set(folder.iterdir())
+                rejected = await client.call_tool("sculta_3mf", dict(filename="duplicate.3mf", format="obj"))
+                assert rejected.isError and "Ambiguous 3MF part" in str(rejected.content), rejected.content
+                assert set(folder.iterdir()) == before
         def modified(name, old, new):
             with ZipFile(folder/name, "w") as archive:
                 for key, data in entries.items():
                     archive.writestr(key, data.replace(old,new))
+        modified("missing.3mf", b"/3D/3dmodel.model", b"/3D/other.model")
+        before = set(folder.iterdir())
+        missing = await client.call_tool("sculta_3mf", dict(filename="missing.3mf", format="obj"))
+        assert missing.isError and "Missing 3MF part" in str(missing.content), missing.content
+        assert set(folder.iterdir()) == before
         # Unreferenced positions cannot affect coordinate limits or STL precision.
         modified("unused.3mf", b'</vertices>',
                  b'<vertex x="1e16" y="2" z="3"/><vertex x="1e16" y="2" z="3"/></vertices>')
