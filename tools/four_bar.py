@@ -11,7 +11,7 @@ from pydantic import Field
 
 from mechanical import Dim
 from motion_video import encode
-from slider_crank import GearStage, transmission
+from slider_crank import GearStage, crank_pin, transmission
 
 
 class Pose(NamedTuple):
@@ -37,20 +37,43 @@ def validate(ground, crank, coupler, output):
 
 
 def pose(ground, crank, coupler, output, side, fraction, angle, time):
-    theta = math.radians(angle % 360)
-    x, y = crank*math.cos(theta), crank*math.sin(theta)
-    d = math.hypot(ground-x, y)
-    ux, uy = (ground-x)/d, -y/d
-    # Intersect circles via the projection and factored triangle area.
-    along = (d + (coupler-output)*(coupler+output)/d)/2
-    reach, delta = coupler+output, abs(coupler-output)
-    height = math.sqrt((reach-d)*(reach+d)*(d-delta)*(d+delta))/(2*d)
-    dx = along*ux - side*height*uy
-    dy = along*uy + side*height*ux
-    bx, by = x+dx, y+dy
-    out = math.degrees(math.atan2(by, bx-ground))
-    acute = math.degrees(math.atan2(d*height, abs(along*(along-d)+height**2)))
-    return Pose(time, angle, x, y, bx, by, x+fraction*dx, y+fraction*dy, out, acute)
+    x, y = crank_pin(crank, angle)
+    # Preserve crank ± x near the axes even when x rounds to ±crank.
+    if x > 0:
+        plus = crank+x
+        minus = y*y/plus
+    else:
+        minus = crank-x
+        plus = y*y/minus
+    gap = (ground-crank) + minus if x > crank/2 else ground-x
+    d = math.hypot(gap, y)
+    ux, uy = gap/d, -y/d
+    # Evaluate d² - (coupler-output)² and (coupler+output)² - d² from
+    # the two limits of the crank sweep. Subtracting the rounded distance
+    # near tangency can erase the change in height between adjacent frames.
+    inner = (math.fsum((ground, -crank, coupler, -output)) *
+             math.fsum((ground, -crank, -coupler, output)) + 2*ground*minus)
+    outer = (math.fsum((coupler, output, -ground, -crank)) *
+             (coupler+output+ground+crank) + 2*ground*plus)
+    height = math.sqrt(outer*inner)/(2*d)
+    px, py = -side*height*uy, side*height*ux
+    # Project from the output pivot directly. Subtracting ground from a
+    # rounded joint coordinate loses the direction of a short output link.
+    delta = coupler-output
+    along = (output*delta - inner/2)/d
+    ox, oy = along*ux + px, along*uy + py
+    out = math.degrees(math.atan2(oy, ox))
+    # Locate the joint from the shorter link to avoid large cancellations.
+    if coupler < output:
+        along = (coupler*delta + inner/2)/d
+        bx, by = x+(along*ux + px), y+(along*uy + py)
+    else:
+        bx, by = ground+ox, oy
+    # The links' cross product has magnitude d*height, their dot product
+    # is (coupler² + output² - d²)/2 = (outer-inner)/4.
+    acute = math.degrees(math.atan2(d*height, abs(outer-inner)/4))
+    return Pose(time, angle, x, y, bx, by, (1-fraction)*x + fraction*bx,
+                (1-fraction)*y + fraction*by, out, acute)
 
 
 def render(rows, ground, rpm):

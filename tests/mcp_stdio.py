@@ -1,5 +1,6 @@
 """Run the actual compiled CLI through the official MCP stdio client."""
 import asyncio
+import csv
 import math
 import struct
 import sys
@@ -453,7 +454,6 @@ async def exercise(folder):
             assert (await client.call_tool("sculta_section", args)).isError
         assert set(folder.iterdir()) == before
         print("XYZ sections, annular net area, inner perimeter, SVG and DXF passed")
-        import csv
         base_part = dict(name="base", filename=block_name)
         def mounted(name, **kwargs):
             return dict(name=name, filename=block_name, mate_to="base", **kwargs)
@@ -689,6 +689,7 @@ async def exercise(folder):
                 cosine = ((u-x)*(u-80)+(v-y)*v)/(75*55)
                 assert math.isclose(p["transmission_deg"], math.degrees(math.acos(abs(cosine))))
             assert min(p["transmission_deg"] for p in poses) == result["sampled_min_transmission_deg"]
+        await check_four_bar_precision(invoke)
         before = set(folder.iterdir())
         driven = (await invoke("four_bar", **linkage, video=False, export_csv=False,
                                gear_stages=[dict(driver=20, driven=40)])).structuredContent
@@ -983,6 +984,50 @@ async def exercise(folder):
             assert (await client.call_tool("sculta_plate_drawing", plate_args | bad)).isError
         assert set(folder.iterdir()) == before
         print("Mechanical parts, flange contours and planetary assembly passed")
+
+
+async def check_four_bar_precision(invoke):
+    async def cycle(**args):
+        result = (await invoke("four_bar", fps=12, seconds=1, video=False, **args)).structuredContent
+        with Path(result["csv_path"]).open(newline="") as source:
+            rows = [{k:float(v) for k,v in row.items()} for row in csv.DictReader(source)]
+        return result, rows
+
+    # With equal links the joint lies on the perpendicular bisector of the
+    # segment from the crank pin to the nearly coincident output pivot.
+    g, r, length = 65536., 65536. - 2**-23, 70000.
+    for branch, sign, angle in [("left", 1, -1e-12), ("right", -1, 2**-21)]:
+        _, rows = await cycle(ground=g, crank=r, coupler=length, output=length,
+                              trace_fraction=.25, branch=branch, start_deg=angle)
+        row = rows[0]
+        theta = math.radians(angle)
+        x, y = r*math.cos(theta), r*math.sin(theta)
+        gap = (g-r) + 2*r*math.sin(theta/2)**2
+        distance = math.hypot(gap, y)
+        h = sign*math.sqrt(length**2 - (distance/2)**2)
+        u, v = (g+x)/2 + h*y/distance, y/2 + h*gap/distance
+        assert row["crank_deg"] == angle
+        assert math.dist((row["joint_x"], row["joint_y"]), (u, v)) < 1e-8
+        assert math.dist((row["trace_x"], row["trace_y"]), (.75*x+.25*u, .75*y+.25*v)) < 1e-8
+        assert math.isclose(row["output_deg"], math.degrees(math.atan2(v, u-g)), abs_tol=1e-10)
+
+    # The second frame crosses the line of centers. Rounding the pivot
+    # distance first can give all three adjacent frames the same angle.
+    for center in (0, 180):
+        result, rows = await cycle(ground=49152, crank=16384, coupler=49152, output=16384+2**-23,
+                                   start_deg=center-2**-20, rpm=2**-19)
+        angles = [row["transmission_deg"] for row in rows]
+        assert angles[0] > angles[1] < angles[2]
+        assert result["sampled_min_transmission_deg"] == angles[1]
+        assert result["min_transmission_seconds"] == 1/12
+
+    # Law of cosines at zero degrees, with a short output link.
+    g, r, o = 50000., .0002, .0005
+    _, rows = await cycle(ground=g, crank=r, coupler=g, output=o)
+    out = math.acos((r*(2*g-r)-o*o)/(2*(g-r)*o))
+    transmission = math.acos((r*(2*g-r)+o*o)/(2*g*o))
+    assert math.isclose(rows[0]["output_deg"], math.degrees(out), rel_tol=1e-12)
+    assert math.isclose(rows[0]["transmission_deg"], math.degrees(transmission), rel_tol=1e-12)
 
 
 if __name__ == "__main__":
