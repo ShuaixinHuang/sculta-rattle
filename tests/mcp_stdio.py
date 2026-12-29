@@ -355,8 +355,34 @@ async def exercise(folder):
         assert tags.count(("0","POLYLINE")) == tags.count(("0","SEQEND")) == 2
         assert tags.count(("70","1")) == 2 and tags[-1] == ("0","EOF")
         assert tube_path.read_bytes() == raw_tube
+
+        # Translating a plate must not erase its through hole or move the
+        # exported paths into the local frame used for measurement.
+        ring = await compose([dict(op="base", shape="box", dimensions=[10,10,2]),
+                              dict(op="difference", shape="box", dimensions=[2,2,4])])
+        x, y, z = 1e12, -1e12, 5e11
+        moved = await compose([dict(op="base", shape="model", filename=Path(ring["path"]).name,
+                                    translate=[x,y,z])])
+        name = Path(moved["path"]).name
+        assert math.isclose((await inspect(name))["volume"], 192)
+        cut = (await invoke("section", filename=name, offset=z)).structuredContent
+        assert cut["contours"] == 2 and cut["dimensions_uv"] == [10,10]
+        assert cut["area"] == 96 and cut["perimeter"] == 48
+        svg = ElementTree.parse(cut["path"]).getroot()
+        assert list(map(float, svg.get("viewBox").split())) == [x-5, -y-5, 10, 10]
+        path_data = svg[0].get("d")
+        assert path_data.count("Z") == 2 and f"{x-1} {y-1} " in path_data
+        import ezdxf
+        side = (await invoke("section", filename=name, axis="x",
+                             offset=x, format="dxf")).structuredContent
+        assert side["contours"] == 2 and side["dimensions_uv"] == [10,2]
+        assert side["area"] == 16 and side["perimeter"] == 24
+        paths = ezdxf.readfile(side["path"]).modelspace()
+        vertices = {(p.x, p.y) for line in paths for p in line.points()}
+        assert {(y+u, z+v) for u in (-5,-1,1,5) for v in (-1,1)} <= vertices
         before = set(folder.iterdir())
-        for args in [dict(filename=block_name, offset=6), dict(filename=block_name, offset=-40),
+        for args in [dict(filename=name, offset=z+1), dict(filename=block_name, offset=6),
+                     dict(filename=block_name, offset=-40),
                      dict(filename="../bad.stl"), dict(filename=block_name, axis="w")]:
             assert (await client.call_tool("sculta_section", args)).isError
         assert set(folder.iterdir()) == before
@@ -673,7 +699,6 @@ async def exercise(folder):
                      "meshes.3mf", "vertices.3mf", "triangles.3mf"):
             assert (await client.call_tool("sculta_3mf", dict(filename=name, format="obj"))).isError
         assert set(folder.iterdir()) == before
-        import ezdxf
         plate_args = dict(width=100, depth=80, thickness=20)
         pattern = [dict(x=10,y=10,diameter=8), dict(x=50,y=40,diameter=35)]
         drawing = (await invoke("plate_drawing", **plate_args, holes=pattern)).structuredContent

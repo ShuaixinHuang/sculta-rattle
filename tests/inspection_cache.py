@@ -47,6 +47,24 @@ class InspectionEdgesTest(unittest.TestCase):
 
 
 class InspectionGeometryTest(unittest.TestCase):
+    def test_translated_tetrahedron_volume_and_winding(self):
+        # One representable step at either coordinate limit. The unused
+        # vertex at zero must not affect the origin used to measure volume.
+        side = 0.125
+        tetra = np.vstack((np.zeros(3), np.eye(3))) * side
+        faces = np.array([[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]])
+        for lo in (1e15 - side, -1e15):
+            points = np.vstack((tetra + lo, np.zeros(3)))
+            points.setflags(write=False)
+            report = mcp.inspect_mesh("far.obj", points, faces)
+            self.assertTrue(report.solid_check_passed)
+            self.assertEqual(report.unused_vertices, 1)
+            self.assertEqual(report.bounds_min, [lo] * 3)
+            self.assertEqual(report.bounds_max, [lo + side] * 3)
+            self.assertAlmostEqual(report.volume, side**3 / 6, places=16)
+            inverted = mcp.inspect_mesh("inverted.obj", points, faces[:, ::-1])
+            self.assertIsNone(inverted.volume)
+
     def test_small_area_and_true_degeneracy(self):
         # The cross product is representable, but squaring its components
         # underflows. Only the triangle with a repeated corner is degenerate.
@@ -147,6 +165,17 @@ class InspectionCacheTest(unittest.TestCase):
         self.addCleanup(output.stop)
         mcp._inspections.clear()
         self.addCleanup(mcp._inspections.clear)
+
+    def test_section_rejects_contour_collapsed_by_export(self):
+        # The tetrahedron is representable, but its halfway section is only
+        # half a coordinate step wide. All three corners round to one point.
+        points = np.vstack((np.zeros(3), np.eye(3))) * 0.125 + [-1e15, -1e15, 0]
+        faces = np.array([[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]])
+        self.file.write_bytes(mcp.encode_mesh("obj", points, faces))
+        for fmt in ("svg", "dxf"):
+            with self.assertRaisesRegex(ValueError, "coordinate precision"):
+                mcp.sculta_section(self.file.name, offset=0.0625, format=fmt)
+        self.assertEqual(list(self.folder.iterdir()), [self.file])
 
     def test_coincident_obj_vertices_keep_distinct_indices(self):
         self.file.write_bytes(b"v -6 1 2\nv -4 1 2\nv -6 4 2\nv -6 4 2\nf 1 2 3\nf 2 1 4\n")
