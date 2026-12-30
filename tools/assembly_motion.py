@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 import csv
 import io
+import math
 
 import numpy as np
 from PIL import Image, ImageDraw
@@ -57,7 +58,14 @@ def sweep(placed, moving, travel, rotation, pivot, samples, tolerance):
         if not index:
             solid = source
         elif rotating:
-            solid = local.rotate((rotation*t).tolist()).translate((origin + travel*t).tolist())
+            delta = travel*t
+            shift = origin + delta
+            solid = local.rotate((rotation*t).tolist()).translate(shift.tolist())
+            # A distant pivot can round away a small stroke. Restore the
+            # lost part of the sum after the large translations cancel.
+            residual = [math.fsum((p, d, -s)) for p, d, s in zip(origin, delta, shift)]
+            if any(residual):
+                solid = solid.translate(residual)
         else:
             solid = source.translate((travel*t).tolist())
         current = dict(solid=solid, bounds=np.asarray(solid.bounding_box()).reshape(2, 3))

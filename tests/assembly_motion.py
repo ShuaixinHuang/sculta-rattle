@@ -85,6 +85,36 @@ async def exercise(folder):
         turn = await run(parts=[cube("arm", 5), cube("stop", 1, 4)], moving="arm",
                          pivot=[1, 0, 0], rotation_deg=[0, 0, 180], samples=3)
         assert turn.structuredContent["worst_interference"]["sample"] == 1
+
+        # Moving the pivot along the rotation axis must not swallow a short
+        # axial stroke. The slide enters the upper stop and leaves the lower.
+        parts = [cube("slide", 0), cube("upper", 0, 0, 2), cube("lower", 0, 0, -2)]
+        for z in (0, 1e12, -1e12):
+            reply = await run(parts=parts, moving="slide", pivot=[0, 0, z],
+                              rotation_deg=[0, 0, 180], travel=[0, 0, 1e-5], samples=3)
+            report = reply.structuredContent
+            assert report["interfering_samples"] == 2
+            assert report["first_interference"]["sample"] == 1
+            peak = report["worst_interference"]
+            assert peak["sample"] == 2 and peak["second"] == "upper"
+            assert math.isclose(peak["overlap_volume"], 4e-5)
+            with Path(report["csv"]).open() as stream:
+                rows = list(csv.DictReader(stream))
+            assert [r["status"] for r in rows[::2]] == ["contact", "interference", "interference"]
+            assert [r["status"] for r in rows[1::2]] == ["contact", "separate", "separate"]
+            assert math.isclose(float(rows[2]["overlap_volume"]), 2e-5)
+            assert math.isclose(float(rows[4]["overlap_volume"]), 4e-5)
+
+        # A quarter turn sends the center to (px + py, py - px, 0).
+        # The large opposing travel leaves exactly (d, d, 0).
+        d = 2**-16
+        reply = await run(parts=[cube("slide", 0), cube("stop", 2)], moving="slide",
+                          rotation_deg=[0, 0, 90], pivot=[7e11, 1e11+d, 0],
+                          travel=[-8e11, 6e11, 0], samples=2)
+        peak = reply.structuredContent["worst_interference"]
+        assert peak["sample"] == 1 and math.isclose(peak["overlap_volume"], 2*d*(2-d))
+        assert peak["bounds"] == [[1, -1+d, -1], [1+d, 1, 1]]
+
         before = set(folder.iterdir())
         for change in [dict(moving="unknown"), dict(samples=1), dict(samples=302)]:
             assert (await client.call_tool(tool, dict(args, **change))).isError
