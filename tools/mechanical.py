@@ -72,7 +72,13 @@ def helix(mean_diameter, wire, pitch, turns):
         for k in range(sides):
             u = i*sides+k
             v = i*sides+(k+1)%sides
-            faces.extend(((u,u+sides,v+sides),(u,v+sides,v)))
+            # Mirror the diagonals on the upper and lower halves so both
+            # interpolate the pitch over the same XY triangles. Alternate
+            # between steps to keep the sweep symmetric about the X axis.
+            if (k < sides//2) == (i % 2 == 0):
+                faces.extend(((u,u+sides,v+sides),(u,v+sides,v)))
+            else:
+                faces.extend(((u,u+sides,v),(u+sides,v+sides,v)))
     end = steps*sides
     for k in range(1,sides-1):
         faces.extend(((0,k,k+1),(end,end+k+1,end+k)))

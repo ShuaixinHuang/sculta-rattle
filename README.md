@@ -329,7 +329,7 @@ Each tool accepts `format` (OBJ by default, or STL). Use one length unit through
 - The 20° spur gear uses sampled involute flanks and simplified roots. Planetary output includes sun, planet and ring files. Pass the returned `parts` directly to `sculta_assemble`. The example gives a 60-tooth ring and a nominal 3.5:1 ratio with fixed ring, sun input and carrier output. The static meshes omit the carrier and shafts. Use `sculta_planetary_motion` for a motion preview.
 - Keep each spur, sun or planet bore below the root diameter `(teeth - 2.5) × module`. Sculta adds samples along the tooth roots when the bore approaches this limit. If the cut splits the gear or fails to produce a through hole, export stops.
 - Fastener kinds are `bolt`, `nut` and `washer`. Specify shank diameter and length for bolts or through-hole diameter and thickness for nuts and washers. Outer is hex width across flats or washer diameter. Bolt head height is 0.65 times shank diameter. Threads are omitted.
-- The bearing uses separate balls and straight rings without a cage or grooves. The spring has open coils and flat section caps. Flanges return hole centers for placing fasteners.
+- The bearing uses separate balls and straight rings without a cage or grooves. The open-coil spring sweeps a 16-sided wire section in the radial and axial plane, with 64 steps per turn and flat end caps. At fixed mean diameter, wire diameter and turn count, pitch changes the axial span while preserving the swept volume. Flanges return hole centers for placing fasteners.
 
 #### 曲柄滑块 · Slider crank
 

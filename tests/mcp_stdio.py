@@ -531,6 +531,19 @@ async def exercise(folder):
                 assert cut["contours"] == 8 and len(result["hole_centers"]) == 6
             if tool == "spring":
                 assert math.isclose(check["dimensions_xyz"][2],32)
+        # A radial/vertical section sweeps the same volume at any pitch.
+        # Use the actual 16-sided section and 64 angular steps per turn.
+        area = 16 * math.sin(math.tau/16) * .5**2 / 2
+        expected = area * 5 * 64 * math.sin(math.tau/64)
+        for fmt, tolerance in [("obj", 1e-10), ("stl", 2e-6)]:
+            for pitch in (10, 1000):
+                spring = (await invoke("spring", mean_diameter=10, wire=1, pitch=pitch,
+                                       turns=1, format=fmt)).structuredContent
+                saved = await inspect(Path(spring["path"]).name)
+                assert saved["solid_check_passed"] and saved["triangles"] == 64*16*2 + 2*14
+                assert saved["dimensions_xyz"] == [11, 11, pitch+1]
+                assert math.isclose(saved["volume"], expected, rel_tol=tolerance), saved
+                assert math.isclose(spring["volume"], expected, rel_tol=tolerance)
         gearset = (await invoke("planetary",module=1,width=6,sun_bore=5,planet_bore=4)).structuredContent
         assert gearset["ring_teeth"] == 60 and gearset["nominal_ratio"] == 3.5
         assert len(gearset["models"]) == 3 and len(gearset["parts"]) == 5
