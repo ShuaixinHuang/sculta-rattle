@@ -5,7 +5,7 @@ import numpy as np
 import base64
 import json
 from mcp.types import CallToolResult, TextContent, ImageContent
-from mesh_ops import arrays, measurement_origin, render_views, repair_mesh, simplify_mesh
+from mesh_ops import arrays, measurement_origin, render_views, repair_mesh, simplify_mesh, write_obj_mesh
 from section_export import section_bytes
 from assembly_motion import sweep
 from assembly import Axis, Instance, place, check_pairs, layout, export_geometry, bill
@@ -160,8 +160,9 @@ def encode_mesh(fmt, points, triangles):
     """Encode a validated triangle mesh, already rounded for STL output."""
     if fmt == "stl":
         return binary_stl(points, triangles, len(triangles), checked=True)
-    return ("".join(f"v {x} {y} {z}\n" for x,y,z in points.tolist())
-            + "".join(f"f {a+1} {b+1} {c+1}\n" for a,b,c in triangles.tolist())).encode()
+    stream = BytesIO()
+    write_obj_mesh(stream, points, triangles)
+    return stream.getvalue()
 
 
 @server.tool()

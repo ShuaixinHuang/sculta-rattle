@@ -10,6 +10,8 @@ import manifold3d as md
 import numpy as np
 from pydantic import BaseModel, ConfigDict, Field
 
+from mesh_ops import write_obj_mesh
+
 Coord = Annotated[float, Field(allow_inf_nan=False, ge=-1e12, le=1e12)]
 Vector = tuple[Coord, Coord, Coord]
 Axis = Literal["x", "y", "z"]
@@ -110,22 +112,19 @@ def layout(placed, axis, gap):
 
 
 def export_geometry(placed, shifts):
-    obj = io.StringIO()
+    obj = io.BytesIO()
     points, faces = [], []
     step = 0
     for name, part in placed.items():
         mesh = part["solid"].to_mesh64()
         xyz = np.asarray(mesh.vert_properties[:, :3])
         triangles = np.asarray(mesh.tri_verts, dtype=np.int64)+step
-        obj.write(f"o {name}\n")
-        for x, y, z in xyz:
-            obj.write(f"v {x} {y} {z}\n")
-        for a, b, c in triangles+1:
-            obj.write(f"f {a} {b} {c}\n")
+        obj.write(f"o {name}\n".encode())
+        write_obj_mesh(obj, xyz, triangles)
         points.append(xyz+shifts[name])
         faces.append(triangles)
         step += len(xyz)
-    return obj.getvalue().encode(), np.vstack(points), np.vstack(faces)
+    return obj.getvalue(), np.vstack(points), np.vstack(faces)
 
 
 def bill(parts):

@@ -17,6 +17,19 @@ def arrays(vertices, faces, limit=100000):
     return points, triangles
 
 
+def write_obj_mesh(stream, points, triangles):
+    """Append OBJ records to a binary stream using zero-based global indices."""
+    # Keep Python numbers, row lists and formatted text local to a batch.
+    # Convert to Python scalars before formatting to preserve float precision.
+    batch = 512
+    for start in range(0, len(points), batch):
+        lines = [f"v {x!s} {y!s} {z!s}\n" for x, y, z in points[start:start+batch].tolist()]
+        stream.write("".join(lines).encode("ascii"))
+    for start in range(0, len(triangles), batch):
+        lines = [f"f {a+1} {b+1} {c+1}\n" for a, b, c in triangles[start:start+batch].tolist()]
+        stream.write("".join(lines).encode("ascii"))
+
+
 def measurement_origin(lo, hi):
     # Subtracting the nearer endpoint is exact when the interval is no
     # wider than its distance from zero. Leave axes near zero untouched.
