@@ -10,7 +10,7 @@ import manifold3d as md
 import numpy as np
 from pydantic import BaseModel, ConfigDict, Field
 
-from mesh_ops import write_obj_mesh
+from mesh_ops import measurement_origin, write_obj_mesh
 
 Coord = Annotated[float, Field(allow_inf_nan=False, ge=-1e12, le=1e12)]
 Vector = tuple[Coord, Coord, Coord]
@@ -26,6 +26,27 @@ class Instance(BaseModel):
     mate_to: Identifier | None = None
     placement: Literal["center", "+x", "-x", "+y", "-y", "+z", "-z"] = "center"
     offset: Vector = (0, 0, 0)
+
+
+def _mate(solid, item, parent):
+    # Mating removes the source position. Rotate about a local origin on
+    # distant axes so the original coordinates cannot swamp the fit.
+    lo, hi = np.asarray(solid.bounding_box()).reshape(2, 3)
+    origin = np.where(measurement_origin(lo, hi) != 0, (lo+hi)*.5, 0.)
+    if origin.any():
+        solid = solid.translate((-origin).tolist())
+        # Manifold combines lazy transforms. Apply the shift before rotation.
+        solid.status()
+    solid = solid.rotate(item.rotate_deg)
+    own = np.asarray(solid.bounding_box()).reshape(2, 3)
+    # A world offset can also cancel the parent's large coordinates.
+    shift = [math.fsum((p[0]/2, p[1]/2, d, -q[0]/2, -q[1]/2))
+             for p, q, d in zip(parent.T, own.T, item.offset)]
+    if item.placement != "center":
+        dim = "xyz".index(item.placement[1])
+        side = int(item.placement[0] == "+")
+        shift[dim] = math.fsum((parent[side, dim], item.offset[dim], -own[1-side, dim]))
+    return solid.translate(shift)
 
 
 def place(parts, load):
@@ -45,20 +66,11 @@ def place(parts, load):
         count += solid.num_tri()
         if count > 100000:
             raise ValueError("Reduce the assembly to 100000 triangles including repeated parts")
-        solid = solid.rotate(item.rotate_deg)
-        shift = np.asarray(item.offset, dtype=float)
-        if item.mate_to is not None:
-            parent = placed[item.mate_to]["bounds"]
-            own = np.asarray(solid.bounding_box()).reshape(2, 3)
-            delta = parent.mean(axis=0) - own.mean(axis=0)
-            if item.placement != "center":
-                dim = "xyz".index(item.placement[1])
-                side = int(item.placement[0] == "+")
-                delta[dim] = parent[side, dim] - own[1-side, dim]
-            shift += delta
-        moved = solid.translate(shift.tolist())
-        placed[item.name] = dict(solid=moved, bounds=np.asarray(moved.bounding_box()).reshape(2,3),
-                                 translation=shift.tolist(), item=item)
+        if item.mate_to is None:
+            moved = solid.rotate(item.rotate_deg).translate(item.offset)
+        else:
+            moved = _mate(solid, item, placed[item.mate_to]["bounds"])
+        placed[item.name] = dict(solid=moved, bounds=np.asarray(moved.bounding_box()).reshape(2,3), item=item)
     return placed
 
 
@@ -114,9 +126,13 @@ def layout(placed, axis, gap):
 def export_geometry(placed, shifts):
     obj = io.BytesIO()
     points, faces = [], []
+    translations = {}
     step = 0
     for name, part in placed.items():
         mesh = part["solid"].to_mesh64()
+        # Each input is one rigid mesh. Report its full translation from
+        # the source coordinates, including any shift before rotation.
+        translations[name] = mesh.get_run_transform(0)[:, 3].tolist()
         xyz = np.asarray(mesh.vert_properties[:, :3])
         triangles = np.asarray(mesh.tri_verts, dtype=np.int64)+step
         obj.write(f"o {name}\n".encode())
@@ -124,7 +140,7 @@ def export_geometry(placed, shifts):
         points.append(xyz+shifts[name])
         faces.append(triangles)
         step += len(xyz)
-    return obj.getvalue(), np.vstack(points), np.vstack(faces)
+    return obj.getvalue(), np.vstack(points), np.vstack(faces), translations
 
 
 def bill(parts):
