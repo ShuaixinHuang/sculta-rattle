@@ -820,17 +820,32 @@ def solid_origin(solid):
     return measurement_origin(lo, hi)
 
 
+def _local_solid(solid):
+    origin = solid_origin(solid)
+    return solid.translate((-origin).tolist()) if origin.any() else solid
+
+
 def check_solid(solid):
     """Validate a solid and return its signed volume without moving the model."""
     if solid.status() != md.Error.NoError or solid.is_empty():
         raise ValueError("Expected a closed oriented solid and a nonempty result")
-    if solid.num_tri() > 500000:
+    count = solid.num_tri()
+    if count > 500000:
         raise ValueError("Exceeded triangle budget")
     # Measure the evaluated geometry near zero, preserving coordinate rounding
     # from transforms and leaving the original solid in place for later steps.
-    origin = solid_origin(solid)
-    local = solid.translate((-origin).tolist()) if origin.any() else solid
+    local = _local_solid(solid)
     volume = local.volume()
+    # Distant pieces can still lose their volume to cancellation about a
+    # shared origin. Use one bounding-box volume ULP per triangle as a cheap
+    # estimate of when roundoff could affect nine significant digits.
+    x0, y0, z0, x1, y1, z1 = local.bounding_box()
+    box_volume = (x1-x0) * (y1-y0) * (z1-z0)
+    if count * math.ulp(box_volume) > 1e-9 * abs(volume):
+        parts = local.decompose()
+        if len(parts) > 1:
+            # A separately returned inner shell must subtract its volume.
+            volume = math.fsum(_local_solid(part).volume() for part in parts)
     if not math.isfinite(volume) or volume <= 0:
         raise ValueError("Check winding or volume")
     return volume

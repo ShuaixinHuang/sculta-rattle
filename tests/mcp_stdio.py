@@ -101,6 +101,14 @@ async def exercise(folder):
             assert measured["dimensions_xyz"] == [written]*3
             assert math.isclose(cube["volume"], written**3, rel_tol=1e-12)
             assert math.isclose(cube["volume"], measured["volume"], rel_tol=1e-12)
+        # Neither cube is near the common origin. Check both the Boolean
+        # result and the volume recomputed from the exported OBJ vertices.
+        side = 2**-12
+        pair = await compose([dict(op=op, shape="box", dimensions=[side]*3, translate=[x]*3)
+                              for op, x in (("base", -1e12), ("union", 1e12))])
+        measured = await inspect(Path(pair["path"]).name)
+        assert math.isclose(pair["volume"], 2*side**3, rel_tol=1e-12)
+        assert math.isclose(measured["volume"], 2*side**3, rel_tol=1e-12)
         meta = await compose(flange)
         area = 32*math.sin(math.tau/64)
         expected = area*(40**2*8 + 18**2*11 - 8**2*19 - 6*3**2*8)
