@@ -1176,11 +1176,11 @@ def sculta_assemble(parts: Annotated[list[Instance], Field(min_length=2, max_len
     placed = place(parts, lambda name: validate_mesh(*analysis_mesh(name)))
     pairs = check_pairs(placed, contact_tolerance)
     shifts = layout(placed, explode_axis, explode_gap)
-    obj, points, triangles = export_geometry(placed, shifts)
+    obj, points, triangles, translations = export_geometry(placed, shifts)
     png = render_views(points, triangles, 320)
     payload = {
         "instances": [dict(name=name, filename=value["item"].filename,
-                           rotate_deg=value["item"].rotate_deg, translation=value["translation"],
+                           rotate_deg=value["item"].rotate_deg, translation=translations[name],
                            bounds=value["bounds"].tolist(), exploded_shift=shifts[name].tolist())
                       for name, value in placed.items()],
         "pairs": pairs,

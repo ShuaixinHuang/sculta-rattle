@@ -19,11 +19,12 @@ async def exercise(folder):
     server = Path(__file__).resolve().parents[1] / "tools/sculta_mcp.py"
     params = StdioServerParameters(command=sys.executable, args=[str(server), "--output-dir", str(folder)])
     mesh = md.Manifold.cube((2, 2, 2), center=True).to_mesh64()
-    with (folder / "cube.obj").open("w") as stream:
-        for p in mesh.vert_properties:
-            print("v", *p, file=stream)
-        for face in mesh.tri_verts:
-            print("f", *(face+1), file=stream)
+    for name, x in [("cube.obj", 0), ("distant.obj", 1e12)]:
+        with (folder / name).open("w") as stream:
+            for p in mesh.vert_properties:
+                print("v", p[0]+x, p[1], p[2], file=stream)
+            for face in mesh.tri_verts:
+                print("f", *(face+1), file=stream)
 
     def cube(name, x, y=0, z=0):
         return dict(name=name, filename="cube.obj", offset=[x, y, z])
@@ -77,6 +78,45 @@ async def exercise(folder):
                 assert image.getpixel((180, 202)) == (255, 64, 77)
                 previews.append(image.tobytes())
         assert previews[0] == previews[1] == previews[2]
+
+        # The source coordinates should disappear when mating a part. A
+        # small inward offset starts in interference, even after rotation.
+        d = 2**-16
+        for angle, volume in [(0, 4*d), (45, 2*d*d)]:
+            slide = dict(name="slide", filename="distant.obj", mate_to="stop",
+                         placement="+x", rotate_deg=[0,0,angle], offset=[-d,0,0])
+            parts = [cube("stop", 0), slide]
+            static = await client.call_tool("sculta_assemble", dict(parts=parts))
+            assert not static.isError, static.content
+            assembled = static.structuredContent
+            assert math.isclose(assembled["pairs"][0]["overlap_volume"], volume)
+            instance = assembled["instances"][1]
+            half = math.sqrt(2) if angle else 1
+            assert math.isclose(instance["bounds"][0][1], -half)
+            assert math.isclose(instance["bounds"][1][1], half)
+            # The reported transform is relative to the original OBJ.
+            tx, ty, tz = instance["translation"]
+            theta = math.radians(angle)
+            assert math.isclose(tx, 1+half-d-1e12*math.cos(theta), rel_tol=0, abs_tol=2*math.ulp(1e12))
+            assert math.isclose(ty, -1e12*math.sin(theta), rel_tol=0, abs_tol=2*math.ulp(1e12))
+            assert tz == 0
+            obj = Path(assembled["assembly"]).read_text().split("o slide\n")[1]
+            xs = [float(line.split()[1]) for line in obj.splitlines() if line.startswith("v ")]
+            assert math.isclose(min(xs), 1-d, rel_tol=0, abs_tol=1e-12)
+            motion = (await run(parts=parts, moving="slide", travel=[2*d,0,0], samples=3)).structuredContent
+            assert motion["interfering_samples"] == 1
+            with Path(motion["csv"]).open() as stream:
+                rows = list(csv.DictReader(stream))
+            assert [r["status"] for r in rows] == ["interference", "contact", "separate"]
+            assert math.isclose(float(rows[0]["overlap_volume"]), volume)
+
+        # An offset cancelling a distant parent's position leaves the
+        # rotated slide exactly touching the stop at the origin.
+        parts = [cube("base", 1e12), cube("stop", 0),
+                 dict(cube("slide", -1e12), mate_to="base", placement="+x", rotate_deg=[0,0,45])]
+        motion = (await run(parts=parts, moving="slide", samples=2)).structuredContent
+        with Path(motion["csv"]).open() as stream:
+            assert [r["status"] for r in csv.DictReader(stream) if r["fixed"] == "stop"] == ["contact"]*2
 
         # Sampling only endpoints misses the pass-through.
         clear = (await run(**dict(args, samples=2))).structuredContent

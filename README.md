@@ -440,6 +440,7 @@ Call `sculta_assemble` with closed model basenames from the output folder. Repla
 ```
 
 - Each instance needs a unique ASCII identifier. Rotate about the origin in XYZ degrees. With `mate_to`, align bounding-box centers or place outside an earlier part’s ±X, ±Y or ±Z bounding face. Apply `offset` in world coordinates last. These are static placements, not joint constraints.
+- For parts modeled far from the origin, `mate_to` uses local coordinates to preserve small offsets during alignment. The reported `translation` is relative to the original mesh. If that translation is too large to represent a small offset, use the assembled OBJ and `bounds` to check the final position. Keep the assembly near the origin for fine clearances.
 - Pair checks use the assembled positions. Positive intersection volume reports `interference`. Touching or a gap within tolerance reports `contact`. Other pairs report `separate`. Always choose a tolerance appropriate for the mesh resolution and model units.
 - The OBJ keeps named objects in place. The CSV groups identical source filenames. Only the four-view PNG moves parts apart, ordered by center along the explosion axis. The response includes per-instance translations, preview shifts, pair classifications, overlap volumes and all three paths.
 - Limits: 2–16 instances, 100,000 triangles including repeats. Inputs stay unchanged. Interference volumes are mesh estimates, not manufacturing clearance guarantees.

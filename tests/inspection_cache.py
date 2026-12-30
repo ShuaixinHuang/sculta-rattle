@@ -45,7 +45,8 @@ class OBJExportTest(unittest.TestCase):
         ball = mcp.md.Manifold.sphere(1, 48)
         parts = {"one": dict(solid=ball), "two": dict(solid=ball.translate((3, 0, 0)))}
         shifts = {"one": np.zeros(3), "two": np.array([0., 0., 5.])}
-        data, preview, faces = mcp.export_geometry(parts, shifts)
+        data, preview, faces, translations = mcp.export_geometry(parts, shifts)
+        self.assertEqual(translations, {"one": [0, 0, 0], "two": [3, 0, 0]})
         groups = [line for line in data.splitlines() if line.startswith(b"o ")]
         self.assertEqual(groups, [b"o one", b"o two"])
         points, triangles = mcp.read_obj(BytesIO(data), len(faces))
