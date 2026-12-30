@@ -476,6 +476,7 @@ Choose a closed OBJ or binary STL in the output folder. The plane uses an **abso
 
 - SVG (default) uses even-odd fill to display cavities. DXF writes closed R12 polylines in model coordinates. Set the matching units when importing into CAD.
 - `area` excludes holes. `perimeter` adds every boundary. `dimensions_uv` spans all contours. Curved surfaces follow the mesh facets. No kerf compensation is applied.
+- Export stops if rounding to model coordinates merges adjacent corners, folds a corner significantly, reverses a contour or changes its area by more than 0.1%. Each hole is checked separately. Move the model closer to the origin and adjust the slice offset accordingly.
 - The tool saves a new file without changing the solid. Pick another offset if the plane falls in a gap or coincides with a face.
 
 #### 修复、减面与四视图 · Repair, simplification and previews

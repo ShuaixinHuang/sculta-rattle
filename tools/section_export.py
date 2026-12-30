@@ -5,14 +5,48 @@ from io import StringIO
 import numpy as np
 
 
+def _corner_areas(loop, *, ignore_roundoff=False):
+    """Signed area of each vertex and its two neighbors."""
+    dx, dy = (np.roll(loop, -1, axis=0) - loop).T
+    turn = np.roll(dx, 1)*dy - np.roll(dy, 1)*dx
+    if ignore_roundoff:
+        # Bound the effect of a few local coordinate steps on the cross
+        # product. World coordinates would hide small but distinct corners.
+        ux, uy = np.spacing(np.max(np.abs(loop), axis=0))
+        error = uy*np.abs(dx) + ux*np.abs(dy)
+        turn[np.abs(turn) <= 4*(error + np.roll(error, 1))] = 0
+    return turn / 2
+
+
+def _signed_area(loop):
+    # Use one corner as the origin to avoid cancellation far from zero.
+    x, y = (loop - loop[0]).T
+    return np.sum(x[:-1]*y[1:] - x[1:]*y[:-1]) / 2
+
+
 def _drawing_loops(loops, origin):
     for loop in loops:
+        # Check each contour separately so a small hole can't hide in
+        # the net area of a much larger outer boundary.
+        area = _signed_area(loop)
+        limit = 1e-3*abs(area)
         drawing = loop + origin
-        # Rounding back to world coordinates can flatten a small contour.
-        # Check the encoded vertices about one corner to avoid cancellation.
-        x, y = (drawing - drawing[0]).T
-        if np.sum(x[:-1]*y[1:] - x[1:]*y[:-1]) == 0:
-            raise ValueError("Section contour collapses at this coordinate precision. "
+        if not np.array_equal(drawing - origin, loop):
+            # A slice through a triangulated face inserts intermediate points
+            # that can round onto a corner or kink an otherwise straight edge.
+            corners = loop[_corner_areas(loop, ignore_roundoff=True) != 0]
+            drawing = corners + origin
+            if len(drawing) < 3 or np.any(np.all(drawing == np.roll(drawing, 1, axis=0), axis=1)):
+                raise ValueError("Section corners merge at this coordinate precision. "
+                                 "Move the model closer to the origin.")
+            # Opposite changes at corners can cancel in the total area.
+            # Allow sign changes due only to noise on nearly straight edges.
+            before, after = _corner_areas(corners), _corner_areas(drawing)
+            if np.any((np.sign(before) != np.sign(after)) & (np.abs(before-after) > limit)):
+                raise ValueError("Section corners flatten or reverse at this coordinate precision. "
+                                 "Move the model closer to the origin.")
+        if not area or abs(_signed_area(drawing) - area) > limit:
+            raise ValueError("Section contour area changes by over 0.1% at this coordinate precision. "
                              "Move the model closer to the origin.")
         yield drawing
 

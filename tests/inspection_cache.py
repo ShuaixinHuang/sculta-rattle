@@ -47,6 +47,18 @@ class InspectionEdgesTest(unittest.TestCase):
 
 
 class InspectionGeometryTest(unittest.TestCase):
+    def test_section_area_limit_applies_to_each_hole(self):
+        outer = np.array([[0,0], [1024,0], [1024,1024], [0,1024]], dtype=float)
+        # Both widths lose 0.0625 on export. Only the narrower hole
+        # exceeds 0.1% of its own area, a tiny fraction of the whole plate.
+        for width in (64.0625, 60.0625):
+            hole = np.array([[1,1], [1,2], [1+width,2], [1+width,1]])
+            if width > 64:
+                mcp.section_bytes([outer, hole], "svg", (-1e15, -1e15))
+            else:
+                with self.assertRaisesRegex(ValueError, "contour area"):
+                    mcp.section_bytes([outer, hole], "svg", (-1e15, -1e15))
+
     def test_translated_tetrahedron_volume_and_winding(self):
         # One representable step at either coordinate limit. The unused
         # vertex at zero must not affect the origin used to measure volume.
@@ -186,16 +198,61 @@ class InspectionCacheTest(unittest.TestCase):
             mcp.sculta_compose([base])
         self.assertEqual(set(self.folder.iterdir()), before)
 
-    def test_section_rejects_contour_collapsed_by_export(self):
-        # The tetrahedron is representable, but its halfway section is only
-        # half a coordinate step wide. All three corners round to one point.
-        points = np.vstack((np.zeros(3), np.eye(3))) * 0.125 + [-1e15, -1e15, 0]
+    def test_section_rejects_contours_distorted_by_export(self):
+        # The tetrahedra are representable, but some slice vertices lie
+        # between world coordinates spaced 0.125 units apart.
         faces = np.array([[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]])
-        self.file.write_bytes(mcp.encode_mesh("obj", points, faces))
-        for fmt in ("svg", "dxf"):
-            with self.assertRaisesRegex(ValueError, "coordinate precision"):
-                mcp.sculta_section(self.file.name, offset=0.0625, format=fmt)
-        self.assertEqual(list(self.folder.iterdir()), [self.file])
+        cases = [
+            ("point", [(1,0,0), (0,1,0), (0,0,1)], faces, .0625),
+            ("flipped", [(1,2,0), (2,5,0), (0,0,8)], faces, .5),
+            ("enlarged", [(3,0,0), (0,3,0), (0,0,8)], faces, .5),
+            ("half area", [(2,0,0), (0,0,8), (7,8,8)], faces[:, ::-1], .5),
+            # Two corners merge but the opposite edge doubles in length.
+            ("same area", [(1,0,0), (0,0,8), (1,8,8)], faces[:, ::-1], .5),
+            ("crossed", [(1,1,0), (0,0,8), (4,11,8)], faces[:, ::-1], .375),
+            # All four vertices survive and signed area is unchanged.
+            ("folded", [(3,4,0), (0,0,8), (11,14,8)], faces, .5),
+        ]
+        for name, edges, triangles, z in cases:
+            points = np.vstack((np.zeros(3), edges)) * .125 + [-1e15, -1e15, 0]
+            self.file.write_bytes(mcp.encode_mesh("obj", points, triangles))
+            for fmt in ("svg", "dxf"):
+                with self.subTest(case=name, fmt=fmt):
+                    with self.assertRaisesRegex(ValueError, "coordinate precision"):
+                        mcp.sculta_section(self.file.name, offset=z, format=fmt)
+                    self.assertEqual(list(self.folder.iterdir()), [self.file])
+
+    def test_section_keeps_representable_corners_at_coordinate_limit(self):
+        from xml.etree import ElementTree
+        import ezdxf
+
+        # Each triangulated side adds a midpoint that rounds to a corner.
+        # The square itself is exactly representable, even at this scale.
+        mesh = mcp.md.Manifold.cube((.125, .125, 1)).to_mesh64()
+        for x, fmt in product((-1e15, 1e15-.125), ("svg", "dxf")):
+            with self.subTest(x=x, fmt=fmt):
+                points = mesh.vert_properties[:, :3] + [x, x, 0]
+                self.file.write_bytes(mcp.encode_mesh("obj", points, mesh.tri_verts))
+                cut = mcp.sculta_section(self.file.name, offset=.5, format=fmt)
+                self.assertEqual((cut.area, cut.perimeter), (.125**2, .5))
+                if fmt == "svg":
+                    data = ElementTree.parse(cut.path).getroot()[0].attrib["d"]
+                    vertices = np.fromstring(data.strip("MZ "), sep=" ").reshape(-1, 2)
+                else:
+                    line = ezdxf.readfile(cut.path).modelspace().query("POLYLINE")[0]
+                    vertices = [(p.x, p.y) for p in line.points()]
+                self.assertCountEqual(map(tuple, vertices), product((x, x+.125), repeat=2))
+
+    def test_section_allows_roundoff_on_tilted_facets(self):
+        # Rounding can change the sign of a nearly zero turn where a
+        # triangulated side meets the plane without changing the contour.
+        cylinder = mcp.md.Manifold.cylinder(2, 1, 1, 64, True).rotate((1, 4, 15))
+        mesh = cylinder.to_mesh64()
+        points = mesh.vert_properties[:, :3] + [1e6, -1e6, 0]
+        self.file.write_bytes(mcp.encode_mesh("obj", points, mesh.tri_verts))
+        cut = mcp.sculta_section(self.file.name, offset=.25)
+        self.assertEqual(cut.contours, 1)
+        self.assertAlmostEqual(cut.area, cylinder.slice(.25).area(), places=8)
 
     def test_repair_orientation_at_large_offsets(self):
         # These edges are exactly one coordinate step along X. Summing signed
