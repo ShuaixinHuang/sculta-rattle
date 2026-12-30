@@ -537,6 +537,12 @@ Run `python3 tests/bench_obj.py` with the MCP dependencies installed. Each fixtu
 
 With the MCP dependencies installed, run `python3 tests/bench_stl.py` to time binary STL export (including float32 precision checks) and import (including vertex welding) on a 125,000-triangle grid. Each timing is the median of five runs after one warm-up, excluding module loading and disk I/O. The script measures peak traced allocations during import separately with `tracemalloc`. Add `--baseline /path/to/previous/tools/sculta_mcp.py` to compare the STL bytes and the decoded vertex and triangle arrays with a previous checkout.
 
+**3MF 导出基准 · 3MF export benchmark**
+
+安装 MCP 依赖后，运行 `python3 tests/bench_3mf.py` 测量 98,568 个三角面的球体打包为 3MF 时的耗时和峰值分配。加上 `--baseline /path/to/previous/tools/three_mf.py` 可对比旧版，并逐字节核对包内各文件的内容。计时包含 XML 编码和 ZIP 压缩，不含网格生成、读回校验和写盘。
+
+Run `python3 tests/bench_3mf.py` with the MCP dependencies installed to measure XML encoding and ZIP compression for a 98,568-triangle sphere. The script reports the median of five runs after warm-up and measures peak allocations separately with `tracemalloc`. Add `--baseline /path/to/previous/tools/three_mf.py` to compare versions and verify identical names and uncompressed bytes for every archive entry.
+
 #### 组合建模与编辑 · AI solid editing
 
 更新依赖后重启 MCP 服务。示例提示词「制作外径 80、厚 8 的法兰，凸台直径 36、高出 11，中心通孔直径 16，在直径 60 的分度圆上均布六个直径 6 的通孔，保存 STL。」

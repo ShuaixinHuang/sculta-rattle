@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 from io import BytesIO
 from string import ascii_lowercase, ascii_uppercase
-from zipfile import ZIP_DEFLATED, ZipFile
+from time import localtime
+from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 import numpy as np
 from defusedxml.ElementTree import fromstring
@@ -28,6 +29,21 @@ def _compact(points, faces):
     return points[used], indices[faces]
 
 
+def _model_chunks(points, faces):
+    """Keep Python row lists and formatted XML local to one batch."""
+    yield (f'<model unit="millimeter" xml:lang="en-US" xmlns="{CORE}">'
+           '<resources><object id="1" type="model"><mesh><vertices>')
+    batch = 512
+    for start in range(0, len(points), batch):
+        yield ''.join(f'<vertex x="{x!s}" y="{y!s}" z="{z!s}"/>'
+                      for x, y, z in points[start:start+batch].tolist())
+    yield '</vertices><triangles>'
+    for start in range(0, len(faces), batch):
+        yield ''.join(f'<triangle v1="{a}" v2="{b}" v3="{c}"/>'
+                      for a, b, c in faces[start:start+batch].tolist())
+    yield '</triangles></mesh></object></resources><build><item objectid="1"/></build></model>'
+
+
 def package(points, faces):
     # OBJ may have more than 3*FACES vertices even for a small closed mesh.
     points, faces = _compact(points, faces)
@@ -40,15 +56,16 @@ def package(points, faces):
             '</Types>')
         archive.writestr("_rels/.rels", f'<Relationships xmlns="{REL}">'
             f'<Relationship Target="/3D/3dmodel.model" Id="rel0" Type="{MODEL}"/></Relationships>')
-        vertices = ''.join(f'<vertex x="{x}" y="{y}" z="{z}"/>' for x,y,z in points.tolist())
-        triangles = ''.join(f'<triangle v1="{a}" v2="{b}" v3="{c}"/>' for a,b,c in faces.tolist())
-        xml = (f'<model unit="millimeter" xml:lang="en-US" xmlns="{CORE}">'
-               '<resources><object id="1" type="model"><mesh>'
-               f'<vertices>{vertices}</vertices><triangles>{triangles}</triangles>'
-               '</mesh></object></resources><build><item objectid="1"/></build></model>')
-        if len(xml) > LIMIT:
-            raise ValueError("Reduce mesh size for 3MF export")
-        archive.writestr("3D/3dmodel.model", xml)
+        entry = ZipInfo("3D/3dmodel.model", localtime()[:6])
+        entry.compress_type = archive.compression
+        with archive.open(entry, "w") as model:
+            size = 0
+            for chunk in _model_chunks(points, faces):
+                encoded = chunk.encode("ascii")
+                size += len(encoded)
+                if size > LIMIT:
+                    raise ValueError("Reduce mesh size for 3MF export")
+                model.write(encoded)
     return data.getvalue()
 
 

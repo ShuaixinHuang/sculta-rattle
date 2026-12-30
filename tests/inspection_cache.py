@@ -9,6 +9,7 @@ import sys
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
+from zipfile import ZIP_DEFLATED, ZipFile
 
 import numpy as np
 from PIL import Image
@@ -16,6 +17,7 @@ from PIL import Image
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 import mesh_ops
 import sculta_mcp as mcp
+import three_mf
 
 
 def triangle(width):
@@ -56,6 +58,32 @@ class OBJExportTest(unittest.TestCase):
             np.testing.assert_array_equal(points[i*n:(i+1)*n], xyz)
             np.testing.assert_array_equal(preview[i*n:(i+1)*n], xyz + shifts[name])
             np.testing.assert_array_equal(triangles[i*m:(i+1)*m], mesh.tri_verts + i*n)
+
+
+class ThreeMFExportTest(unittest.TestCase):
+    def test_multiple_batches_round_trip(self):
+        mesh = mcp.md.Manifold.sphere(1, 68).to_mesh64()
+        points = mesh.vert_properties[:, :3]
+        faces = np.asarray(mesh.tri_verts, dtype=np.int64)[:, ::-1]
+        data = three_mf.package(points, faces)
+        with ZipFile(BytesIO(data)) as archive:
+            self.assertIsNone(archive.testzip())
+            self.assertEqual(archive.getinfo("3D/3dmodel.model").compress_type, ZIP_DEFLATED)
+        vertices, triangles, unit = three_mf.unpack(BytesIO(data))
+        self.assertEqual(unit, "millimeter")
+        np.testing.assert_array_equal(vertices, points)
+        np.testing.assert_array_equal(triangles, faces)
+
+    def test_uncompressed_size_includes_closing_tags(self):
+        mesh = mcp.md.Manifold.cube().to_mesh64()
+        points, faces = mesh.vert_properties[:, :3], mesh.tri_verts
+        with ZipFile(BytesIO(three_mf.package(points, faces))) as archive:
+            size = archive.getinfo("3D/3dmodel.model").file_size
+        with patch.object(three_mf, "LIMIT", size):
+            three_mf.package(points, faces)
+        with patch.object(three_mf, "LIMIT", size - 1):
+            with self.assertRaisesRegex(ValueError, "Reduce mesh size"):
+                three_mf.package(points, faces)
 
 
 class InspectionEdgesTest(unittest.TestCase):
