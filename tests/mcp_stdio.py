@@ -203,7 +203,7 @@ async def exercise(folder):
         vertices = [tuple(map(float, line.split()[1:]))
                     for line in Path(oriented["path"]).read_text().splitlines() if line.startswith("v ")]
         assert max(vertices, key=lambda p: p[2]) == (15, 10, 3)
-        await check_heightmap_16bit(folder, compose)
+        await check_heightmap_png(folder, compose)
         for shape in ["round_box","chamfer_box"]:
             stock = await compose([dict(op="base",shape=shape,dimensions=[60,40,6,1])])
             assert stock["dimensions_xyz"] == [60,40,6]
@@ -1060,7 +1060,8 @@ async def check_planetary_phases(invoke):
     assert distinct[0] > distinct[1] > distinct[2]
 
 
-async def check_heightmap_16bit(folder, compose):
+async def check_heightmap_png(folder, compose):
+    import zlib
     import numpy as np
     from PIL import Image
 
@@ -1074,6 +1075,48 @@ async def check_heightmap_16bit(folder, compose):
         return result, np.array(heights)
 
     path = folder / "terrain.png"
+    # Every white stripe is transparent. Interpolating before resolving
+    # the color key would turn the stripes into opaque gray relief.
+    stripes = np.tile(np.arange(192, dtype=np.uint8) % 2, (128, 1))
+    mono = Image.fromarray(stripes*255)
+    indexed = Image.fromarray(stripes)
+    indexed.putpalette([0, 0, 0, 255, 255, 255])
+    for image, key in [(mono, 255), (mono.convert("RGB"), (255, 255, 255)), (indexed, 1)]:
+        image.save(path, transparency=key)
+        result, heights = await sample(path)
+        assert math.isclose(result["volume"], 3) and np.all(heights == 1)
+
+    # Opaque indexed and bilevel PNGs must average the same fine detail as L.
+    mono.save(path)
+    _, expected = await sample(path)
+    assert np.all((expected > 2.8) & (expected < 3.2))
+    for image in (indexed, mono.convert("1")):
+        image.save(path)
+        _, heights = await sample(path)
+        np.testing.assert_array_equal(heights, expected)
+
+    # A palette can store fractional alpha for individual entries.
+    indexed.save(path, transparency=bytes([255, 128]))
+    _, heights = await sample(path)
+    rgba = mono.convert("RGBA")
+    rgba.putalpha(Image.fromarray(255 - stripes*127))
+    rgba.save(path)
+    _, expected = await sample(path)
+    np.testing.assert_array_equal(heights, expected)
+
+    # Pillow writes L as 8-bit. Pack two unfiltered rows of alternating
+    # black and transparent gray samples to exercise lower PNG bit depths.
+    def chunk(tag, data):
+        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag+data))
+
+    for bits, key, row in [(1, 1, b"\x55"), (2, 2, b"\x22"*2), (4, 10, b"\x0a"*4)]:
+        header = struct.pack(">IIBBBBB", 8, 2, bits, 0, 0, 0, 0)
+        path.write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header)
+                         + chunk(b"tRNS", struct.pack(">H", key))
+                         + chunk(b"IDAT", zlib.compress((b"\0"+row)*2)) + chunk(b"IEND", b""))
+        _, heights = await sample(path)
+        assert np.all(heights == 1)
+
     levels = np.array([[512, 32767, 32768, 65535]]*2, dtype=np.uint16)
     Image.fromarray(levels).save(path)
     result, heights = await sample(path)
