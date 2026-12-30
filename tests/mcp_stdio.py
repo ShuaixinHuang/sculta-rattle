@@ -599,6 +599,7 @@ async def exercise(folder):
             overlap_volume=float(top["overlap_volume"]))
         assert {int(r["frame"]) for r in rows if r["interference"] == "1"} == set(scan["interference_frames"])
         assert motion["csv_path"] is None
+        await check_planetary_phases(invoke)
         piston = (await invoke("slider_crank", crank_radius=10, rod_length=40,
                                rpm=60, seconds=1, fps=12)).structuredContent
         assert piston["stroke"] == 20 and piston["period_seconds"] == 1
@@ -1019,6 +1020,44 @@ async def exercise(folder):
             assert (await client.call_tool("sculta_plate_drawing", plate_args | bad)).isError
         assert set(folder.iterdir()) == before
         print("Mechanical parts, flange contours and planetary assembly passed")
+
+
+async def check_planetary_phases(invoke):
+    async def sample(sun, planet, groups, error):
+        count = len(groups)
+        report = (await invoke("planetary_motion", module=1, width=6, rpm=21,
+                               sun_teeth=sun, planet_teeth=planet, planets=count,
+                               seconds=1, fps=12, phase_error_deg=error,
+                               export_csv=True, video=False)).structuredContent
+        with Path(report["csv_path"]).open(newline="") as stream:
+            rows = list(csv.DictReader(stream))
+        assert len(rows) == 12*count*2
+        for frame in range(12):
+            start = frame*count*2
+            for i, group in enumerate(groups):
+                for j, mate in enumerate(("sun", "ring")):
+                    row = rows[start + 2*i + j]
+                    ref = rows[start + 2*group + j]
+                    assert (int(row["frame"]), row["planet"], row["mate"]) == (frame, f"planet_{i+1}", mate)
+                    assert row["interference"] == ref["interference"]
+                    assert row["overlap_volume"] == ref["overlap_volume"]
+        hits = [row for row in rows if row["interference"] == "1"]
+        assert sorted({int(row["frame"]) for row in hits}) == report["interference_frames"]
+        if hits:
+            top = max(hits, key=lambda row: float(row["overlap_volume"]))
+            assert report["worst_interference"]["planet"] == top["planet"]
+        else:
+            assert report["worst_interference"] is None
+        return [float(row["overlap_volume"]) for row in rows[:2*count:2]]
+
+    # Near the cutoff, all three planets must agree whichever way rounding goes.
+    edge = await sample(24, 18, [0, 0, 0], 0.22756669560394963)
+    assert math.isclose(edge[0], 6e-6, abs_tol=1e-10)
+    # Alternate phases can have genuinely different overlaps.
+    mixed = await sample(22, 18, [0, 1, 0, 1], 5)
+    assert math.isclose(mixed[0], 11.8638963233) and math.isclose(mixed[1], 12.1338635653)
+    distinct = await sample(22, 20, [0, 1, 2], 5)
+    assert distinct[0] > distinct[1] > distinct[2]
 
 
 async def check_heightmap_16bit(folder, compose):

@@ -410,6 +410,12 @@ The 960 × 540 MP4 shows the carrier orbit at 6 rpm and each planet spinning at 
 
 `worst_interference` identifies the largest overlap above the threshold by frame, time in seconds, planet name and mating gear. It is null when no sample crosses the threshold. The CSV at `csv_path` lists every sampled pair, including zero overlap. This example produces 576 rows plus a header. Filter `interference` to 1 to locate affected pairs. Set `video` to true for a matching MP4. Both file paths are null when both exports are disabled.
 
+同一帧内，啮合相位相同的行星轮共用一组重叠面积，避免在阈值附近出现相互矛盾的判断。CSV 仍逐轮列出结果。上例中三个行星轮的啮合相位相同，若最大重叠体积并列，报告选取 CSV 中最先出现的记录。
+
+Planets at the same tooth phase share one overlap calculation per mate per frame. A stage with N equally spaced planets and S sun teeth has `N / gcd(S, N)` distinct phases. Ties for the largest overlap go to the first pair in CSV order.
+
+Run `python3 tests/bench_planetary.py` with the MCP dependencies installed to time four 12-frame scans with CSV enabled and video disabled. Add `--baseline /path/to/previous/tools/sculta_mcp.py` to alternate between versions and compare pair order, flags and volumes. The benchmark reports the median of five calls after warm-up, including MCP communication and CSV output.
+
 #### 装配、干涉检测与零件清单 · Static assemblies
 
 > 将底座与两个端盖装配，端盖分别贴合上下表面。检查是否互相穿透，导出装配 OBJ、爆炸图和 BOM。
