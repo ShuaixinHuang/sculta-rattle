@@ -22,6 +22,42 @@ def triangle(width):
     return f"v 0 0 0\nv {width} 0 0\nv 0 1 0\nf 1 2 3\n".encode()
 
 
+class OBJExportTest(unittest.TestCase):
+    def test_strided_arrays_across_batch_boundaries(self):
+        points = (np.arange(1031*4).reshape(-1, 4) / 7)[:, :3]
+        points[0] = [-0., 1e-90, 1e15]
+        points[512] = [1., np.nextafter(1., 2.), -1e-9]
+        ids = np.arange(len(points)-2, dtype=np.int64)
+        faces = np.column_stack((ids, ids+1, ids+2))[:, ::-1]
+        points.setflags(write=False)
+        faces.setflags(write=False)
+        data = mcp.encode_mesh("obj", points, faces)
+        self.assertIsInstance(data, bytes)
+        self.assertTrue(data.startswith(b"v -0.0 1e-90 1000000000000000.0\n"))
+        self.assertTrue(data.endswith(b"f 1031 1030 1029\n"))
+        vertices, triangles = mcp.read_obj(BytesIO(data), len(faces))
+        np.testing.assert_array_equal(vertices, points)
+        np.testing.assert_array_equal(triangles, faces)
+
+    def test_assembly_indices_and_preview_offsets(self):
+        ball = mcp.md.Manifold.sphere(1, 48)
+        parts = {"one": dict(solid=ball), "two": dict(solid=ball.translate((3, 0, 0)))}
+        shifts = {"one": np.zeros(3), "two": np.array([0., 0., 5.])}
+        data, preview, faces = mcp.export_geometry(parts, shifts)
+        groups = [line for line in data.splitlines() if line.startswith(b"o ")]
+        self.assertEqual(groups, [b"o one", b"o two"])
+        points, triangles = mcp.read_obj(BytesIO(data), len(faces))
+        np.testing.assert_array_equal(triangles, faces)
+        # Face indices are global. Only the preview gets the exploded shifts.
+        for i, (name, part) in enumerate(parts.items()):
+            mesh = part["solid"].to_mesh64()
+            n, m = len(mesh.vert_properties), len(mesh.tri_verts)
+            xyz = mesh.vert_properties[:, :3]
+            np.testing.assert_array_equal(points[i*n:(i+1)*n], xyz)
+            np.testing.assert_array_equal(preview[i*n:(i+1)*n], xyz + shifts[name])
+            np.testing.assert_array_equal(triangles[i*m:(i+1)*m], mesh.tri_verts + i*n)
+
+
 class InspectionEdgesTest(unittest.TestCase):
     def test_edge_runs(self):
         # Include self-edges, reversed pairs, conflicts and longer runs.
