@@ -954,11 +954,30 @@ async def exercise(folder):
         near = (await invoke("plate_drawing", **long_plate, pockets=[dict(narrow, x=1)],
                              include_models=True)).structuredContent
         assert math.isclose(300000-near["mesh_volume_mm3"], .002, abs_tol=1e-6)
+        # The full span still rounds correctly, but only one end loses the
+        # specified radius. Check the high X end, low Y end and a slot tip.
+        corner = dict(x=9000.001, y=5, width=6.010, height=5, radius=1.109, depth=1)
+        rotated = dict(x=5, y=9000.001, width=5, height=6.021, radius=1.135, depth=1)
+        tall_plate = dict(long_plate, width=10, depth=10000)
+        drawing_only = (await invoke("plate_drawing", **long_plate, pockets=[corner])).structuredContent
+        assert set(drawing_only["paths"]) == {"pdf", "dxf", "csv"}
+        with open(drawing_only["paths"]["csv"], newline="") as stream:
+            assert float(next(csv.DictReader(stream))["radius_mm"]) == 1.109
+        # Moving just 0.001 mm preserves both radii at the same nominal size.
+        aligned = (await invoke("plate_drawing", **tall_plate, pockets=[dict(rotated, y=9000)],
+                                include_models=True)).structuredContent
+        assert set(aligned["paths"]) == {"pdf", "dxf", "csv", "stl", "3mf"}
         before = set(folder.iterdir())
+        for axis, plate, pocket in [("X", long_plate, corner), ("Y", tall_plate, rotated),
+                                    ("X", long_plate, dict(corner, x=9000.005, width=2.218))]:
+            args = dict(plate, pockets=[pocket], include_models=True)
+            rejected = await client.call_tool("sculta_plate_drawing", args)
+            assert rejected.isError and f"corner radius along {axis}" in str(rejected.content)
+            assert "include_models=false" in str(rejected.content)
+            assert set(folder.iterdir()) == before
         for args in [
             dict(long_plate, pockets=[narrow]),
-            dict(width=10, depth=10000, thickness=3, holes=[],
-                 pockets=[dict(x=5, y=9999, width=2, height=.001, depth=1)]),
+            dict(tall_plate, pockets=[dict(x=5, y=9999, width=2, height=.001, depth=1)]),
             dict(width=10, depth=10, thickness=9999.98, holes=[dict(x=5, y=5, diameter=1, depth=.001)]),
             dict(long_plate, holes=[dict(x=9998, y=5, diameter=1.001, recess="counterbore",
                                          outer=2, recess_depth=1)]),

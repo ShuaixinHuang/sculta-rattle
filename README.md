@@ -247,9 +247,9 @@ Use up to 12 features and three decimal places in mm. Blind holes have flat bott
 
 Use `paths.stl` and `paths.3mf` for the same closed mesh in mm. Circular sections use 128 segments. Compare `mesh_volume_mm3` with the ideal `net_volume_mm3` to see the tessellation difference. Pockets default to square corners. The drawing tolerance does not resize the mesh.
 
-两种网格共用 STL 的单精度坐标。若舍入导致顶点重合，或使槽宽、槽高、孔径、沉孔外径或切削深度在图纸的 0.001 毫米精度下发生变化，工具会在写入文件前停止。只需图纸和尺寸表时，可设 `"include_models":false`。
+两种网格共用 STL 的单精度坐标。若舍入导致顶点重合，或使槽宽、槽高、圆角半径、孔径、沉孔外径或切削深度在图纸的 0.001 毫米精度下发生变化，工具会在写入文件前停止。圆角型腔和腰形槽的半径沿 X、Y 两个方向分别检查两端。只需图纸和尺寸表时，可设 `"include_models":false`。
 
-Both meshes use the same float32 coordinates. Export stops before writing files if rounding merges vertices or changes a pocket width or height, bore or recess diameter, or cut depth at the drawing's 0.001 mm resolution. Set `"include_models":false` for the PDF, DXF and CSV alone.
+Both meshes use the same float32 coordinates. Export stops before writing files if rounding merges vertices or changes a pocket width, height or corner radius, bore or recess diameter, or cut depth at the drawing's 0.001 mm resolution. For rounded pockets and slots, the radius is checked at both ends along X and Y. Set `"include_models":false` for the PDF, DXF and CSV alone.
 
 带螺纹标注的图纸需要显式设置 `"nominal_thread_preview":true` 才能导出模型。预览用公称直径光孔表示螺纹，不能据此确定攻丝底孔。Thread previews use smooth nominal bores, carry `nominal-preview` in the model filenames and leave analytic net volume unset. They omit thread geometry and tap drill sizing.
 

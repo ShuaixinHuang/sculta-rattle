@@ -302,8 +302,14 @@ def check_mesh_dimensions(index, feature, thickness):
 
     # The pocket contour and 128-segment rings include their axis extrema.
     for axis, center, size in zip("XY", (feature.x, feature.y), feature.size()):
-        span(f"{axis} span", center-size/2, center+size/2)
-        if isinstance(feature, Hole) and feature.recess:
+        lo, hi = center-size/2, center+size/2
+        span(f"{axis} span", lo, hi)
+        if isinstance(feature, Pocket) and feature.radius:
+            # Rounding the distance from an edge to its arc tangent can
+            # change just one radius even when the full span is correct.
+            span(f"corner radius along {axis} (low end)", lo, lo+feature.radius)
+            span(f"corner radius along {axis} (high end)", hi-feature.radius, hi)
+        elif isinstance(feature, Hole) and feature.recess:
             r = feature.diameter/2
             span(f"bore diameter along {axis}", center-r, center+r)
     if feature.depth:
