@@ -141,6 +141,30 @@ class InspectionGeometryTest(unittest.TestCase):
             inverted = mcp.inspect_mesh("inverted.obj", points, faces[:, ::-1])
             self.assertIsNone(inverted.volume)
 
+    def test_distant_tetrahedra_keep_their_signed_volume(self):
+        faces = np.array([[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]])
+        triangles = np.vstack((faces, faces + 4))
+        for side in (2**-10, 2**-13):
+            with self.subTest(side=side):
+                tetra = np.vstack((np.zeros(3), np.eye(3))) * side
+                points = np.vstack((tetra - 1e12, tetra + 1e12))
+                report = mcp.inspect_mesh("pair.obj", points, triangles)
+                self.assertTrue(report.solid_check_passed)
+                np.testing.assert_allclose(report.volume, side**3 / 3, rtol=1e-12, atol=0)
+                inverted = mcp.inspect_mesh("inverted.obj", points, triangles[:, ::-1])
+                self.assertIsNone(inverted.volume)
+
+    def test_distant_solids_subtract_the_inner_shell(self):
+        cube = mcp.md.Manifold.cube((2, 2, 2), center=True).to_mesh64()
+        xyz = cube.vert_properties[:, :3]
+        faces = np.asarray(cube.tri_verts, dtype=np.int64)
+        # Two 4x4x4 cubes, with a 2x2x2 cavity in the second.
+        points = np.vstack((2*xyz - 1e12, 2*xyz + 1e12, xyz + 1e12))
+        triangles = np.vstack((faces, faces + 8, faces[:, ::-1] + 16))
+        solid, volume = mcp.validate_mesh_with_volume(points, triangles)
+        self.assertAlmostEqual(volume, 120, places=10)
+        self.assertEqual(tuple(solid.bounding_box()), (-1e12-2,)*3 + (1e12+2,)*3)
+
     def test_small_area_and_true_degeneracy(self):
         # The cross product is representable, but squaring its components
         # underflows. Only the triangle with a repeated corner is degenerate.
