@@ -26,7 +26,7 @@ def planetary_layout(sun_teeth, planet_teeth, planets, module):
     return ring, orbit
 
 
-def gear_outline(teeth, module, internal_space=False):
+def gear_outline(teeth, module, internal_space=False, *, bore=0):
     """Sample both involute flanks. Root transitions are radial, without fillets."""
     pressure = math.radians(20)
     pitch = teeth*module/2
@@ -43,8 +43,16 @@ def gear_outline(teeth, module, internal_space=False):
         radii = np.r_[root, radii]
         widths = np.r_[widths[0], widths]
     step = math.tau/teeth
-    theta = np.r_[-widths, 0, widths[::-1], step/2]
-    radius = np.r_[radii, tip, radii[::-1], root]
+    # Each root chord passes closer to the axis than the nominal root
+    # circle. Refine only when the bore can reach a chord. Limit the
+    # extra vertices per tooth to keep planetary assemblies within budget.
+    gap = step - 2*widths[0]
+    segments = 2
+    while segments < 8 and bore >= 2*root*math.cos(gap/(2*segments)):
+        segments *= 2
+    roots = [step/2] if segments == 2 else np.linspace(widths[0], step-widths[0], segments+1)[1:-1]
+    theta = np.r_[-widths, 0, widths[::-1], roots]
+    radius = np.r_[radii, tip, radii[::-1], np.full(segments-1, root)]
     phase = theta[None,:] + step*np.arange(teeth)[:,None]
     return np.stack((radius*np.cos(phase), radius*np.sin(phase)), axis=-1).reshape(-1,2)
 
@@ -78,14 +86,20 @@ def register(server, primitive, export):
     def drill(blank, bore, height):
         return blank - cylinder(bore, 2*height) if bore else blank
 
-    def profile(teeth, module, width, space=False):
-        ring = gear_outline(teeth,module,space)
+    def profile(teeth, module, width, space=False, *, bore=0):
+        ring = gear_outline(teeth,module,space,bore=bore)
         return md.CrossSection.even_odd([ring]).extrude(width).translate((0,0,-width/2))
 
     def spur(teeth, module, width, bore):
         if bore >= (teeth-2.5)*module:
             raise ValueError("Bore reaches the tooth roots")
-        return drill(profile(teeth,module,width),bore,width)
+        part = drill(profile(teeth,module,width,bore=bore),bore,width)
+        # Closed fragments can pass a volume check. The actual faceted
+        # cut must leave a single gear with one through hole.
+        if bore and (len(part.decompose()) != 1 or part.genus() != 1):
+            raise ValueError("Bore must leave one connected gear with a through hole. "
+                             "Check the bore diameter and tooth root clearance.")
+        return part
 
     @server.tool()
     def sculta_gear(teeth: Teeth, module: Dim, width: Dim, bore: Bore = 0,

@@ -527,11 +527,33 @@ async def exercise(folder):
         assert len(gearset["models"]) == 3 and len(gearset["parts"]) == 5
         assembly = (await invoke("assemble",parts=gearset["parts"])).structuredContent
         assert assembly["interferences"] == 0, assembly["pairs"]
+
+        # A 15.49 bore clears the nominal 15.5 root diameter but used to
+        # split this gear into twelve closed pieces. Check the saved section
+        # for a single outside contour and a through bore of the requested size.
+        async def check_gear_bore(model, bore):
+            name = Path(model["path"]).name
+            assert (await inspect(name))["solid_check_passed"]
+            cut = (await invoke("section", filename=name, format="dxf")).structuredContent
+            assert cut["contours"] == 2, cut
+            loops = ezdxf.readfile(cut["path"]).modelspace().query("POLYLINE")
+            diameters = sorted(2*max(math.hypot(p.x, p.y) for p in loop.points()) for loop in loops)
+            assert math.isclose(diameters[0], bore, rel_tol=1e-6)
+            assert math.isclose(diameters[1], 20, rel_tol=1e-6)
+
+        for fmt, bore in [("obj", 15.49), ("stl", 15.499)]:
+            gear = (await invoke("gear", teeth=18, module=1, width=2, bore=bore, format=fmt)).structuredContent
+            await check_gear_bore(gear, bore)
+        thin = (await invoke("planetary", module=1, width=2, planet_bore=15.49)).structuredContent
+        await check_gear_bore(thin["models"]["planet"], 15.49)
+
         before = set(folder.iterdir())
         for tool, kwargs in [
             ("planetary",dict(module=1,width=4,planets=5)),
+            ("planetary",dict(module=1,width=2,planet_bore=15.49999)),
             ("planetary_motion",dict(module=1,width=4,rpm=0)),
             ("gear",dict(teeth=24,module=1,width=2,bore=22)),
+            ("gear",dict(teeth=18,module=1,width=2,bore=15.49999)),
             ("spring",dict(mean_diameter=8,wire=2,pitch=1,turns=2)),
             ("flange",dict(outer=30,bore=10,thickness=4,bolt_circle=28,hole_diameter=5,holes=6)),
         ]:
