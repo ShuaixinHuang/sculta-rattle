@@ -714,6 +714,26 @@ def wrap(section, step, depth):
     return blank.refine(n).warp_batch(bend)
 
 
+def _expand_png(img, stream):
+    """Resolve palette entries and color keys before interpolating heights."""
+    # Pillow forces nearest-neighbor resizing for bilevel and indexed images.
+    if img.mode == "1":
+        img = img.convert("L")
+    if "transparency" in img.info:
+        if img.mode == "L":
+            # Grayscale samples below 8 bits expand to 0..255, but Pillow
+            # may leave the tRNS key in the original range. Read the IHDR
+            # bit depth after decoding so the seek cannot disrupt loading.
+            img.load()
+            stream.seek(24)
+            bits = stream.read(1)[0]
+            key = img.info["transparency"]
+            if bits in (1, 2, 4) and key < (1 << bits):
+                img.info["transparency"] = key * 255 // ((1 << bits) - 1)
+        return img.convert("RGBA")
+    return img.convert("RGB") if img.mode == "P" else img
+
+
 def heightmap(step):
     """Sample a grayscale raster and close the surface with a flat back."""
     from PIL import Image, ImageOps
@@ -726,7 +746,7 @@ def heightmap(step):
     if len(step.dimensions)!=4 or min(step.dimensions)<=1e-9:
         raise ValueError("Supply positive [width,height,backing,relief]")
     width, height, backing, relief = step.dimensions
-    with Image.open(path,formats=["JPEG","PNG"]) as img:
+    with path.open("rb") as stream, Image.open(stream, formats=["JPEG","PNG"]) as img:
         if img.width*img.height > 16000000 or min(img.size)<2:
             raise ValueError("Use 2x2 to 16 megapixel images")
         # Pillow decodes 16-bit grayscale PNGs as I or I;16. RGBA clips
@@ -739,6 +759,8 @@ def heightmap(step):
             if mask is not None:
                 # Resolve the exact transparency key before interpolating.
                 img.paste(0, mask=mask)
+        elif img.format == "PNG":
+            img = _expand_png(img, stream)
         img.thumbnail((step.segments,step.segments))
         if min(img.size)<2:
             raise ValueError("Increase segments or reduce image aspect ratio")

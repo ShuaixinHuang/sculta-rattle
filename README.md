@@ -639,7 +639,7 @@ Call again with `{"design":"design-EXAMPLE.json","changes":{"thickness":10},"for
 | sculta_compose | 参数与限制 · Parameters and limits |
 |---|---|
 | `round_box`, `chamfer_box` | 全边圆角或倒角毛坯 · [width, depth, height, edge], edge below half the smallest side. Rounded stock uses multiples of four segments. |
-| `heightmap` | 图片浮雕 · [width, height, backing, relief], plus filename in the output directory. PNG/JPEG ≤16 MiB and ≤16 MP. Black or transparent gives backing only, white gives full relief. For 16-bit grayscale PNGs, height above the backing is `relief × gray / 65535` with transparent samples set to zero before resizing. XY centered, bottom at Z=0. Long side sampled at up to segments pixels (default 64, max 256). |
+| `heightmap` | 图片浮雕 · [width, height, backing, relief], plus filename in the output directory. PNG/JPEG ≤16 MiB and ≤16 MP. Black or fully transparent pixels give backing only, opaque white gives full relief. PNG palettes and transparent colors are resolved before resizing. For 16-bit grayscale PNGs, height above the backing is `relief × gray / 65535`. XY centered, bottom at Z=0. Long side sampled at up to segments pixels (default 64, max 256). |
 | `wrap_radius` | 圆柱刻字或图案 · Set on text/outline to match a Z-axis cylinder centered at the origin. Local X follows the circumference from −Y, local Y becomes Z. Use matching segment counts. Rotate around Z to reposition. Designs must stay within the seam and mesh budget. |
 
 Example cylinder engraving with `sculta_compose`:
