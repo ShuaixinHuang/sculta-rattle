@@ -90,6 +90,10 @@ def register(server, write_output):
             raise ValueError("Supply nonzero sun rpm")
         # Work in module units so the clipping tolerance scales with tooth size.
         nr, orbit = planetary_layout(sun_teeth, planet_teeth, planets, 1)
+        # After k positions the sun advances k*sun_teeth/planets tooth pitches
+        # relative to the planet. An integer shift repeats both meshes because
+        # planetary_layout requires (sun_teeth + nr) to be divisible by planets.
+        phase_count = planets // math.gcd(sun_teeth, planets)
         ratio = 1 + nr/sun_teeth
         carrier = rpm/ratio
         spin = carrier - (rpm-carrier)*sun_teeth/planet_teeth
@@ -112,19 +116,27 @@ def register(server, write_output):
                 sun = rotate(driver, angle)
                 center = md.CrossSection([sun])
                 placed = []
-                peak = 0.0
-                for i in range(planets):
+                overlaps = []
+                for i in range(planets if video else phase_count):
                     a = i*360/planets
                     phase = a+180+(180+sun_teeth*a)/planet_teeth + 6*spin*t + phase_error_deg
                     offset = rotate(np.array([orbit, 0]), a+6*carrier*t)
                     points = rotate(satellite, phase) + offset
-                    placed.append((points, phase))
-                    planet = md.CrossSection([points])
-                    pairs = (("sun", (planet ^ center).area()), ("ring", (planet - space).area()))
-                    for mate, area in pairs:
+                    if video:
+                        placed.append((points, phase))
+                    if i < phase_count:
+                        planet = md.CrossSection([points])
+                        overlaps.append((("sun", (planet ^ center).area()),
+                                         ("ring", (planet - space).area())))
+
+                # Use one measurement per phase to avoid rounding identical
+                # contacts to opposite sides of the interference threshold.
+                peak = 0.0
+                for i in range(planets):
+                    name = f"planet_{i+1}"
+                    for mate, area in overlaps[i % phase_count]:
                         peak = max(peak, area)
                         volume = area*volume_scale
-                        name = f"planet_{i+1}"
                         if export_csv:
                             writer.writerow([index, t, name, mate, volume, int(area > threshold)])
                         if area > threshold and volume > worst.get("overlap_volume", 0):
