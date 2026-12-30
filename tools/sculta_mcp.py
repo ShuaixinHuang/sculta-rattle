@@ -729,12 +729,27 @@ def heightmap(step):
     with Image.open(path,formats=["JPEG","PNG"]) as img:
         if img.width*img.height > 16000000 or min(img.size)<2:
             raise ValueError("Use 2x2 to 16 megapixel images")
+        # Pillow decodes 16-bit grayscale PNGs as I or I;16. RGBA clips
+        # samples above 255, while F preserves them and supports reduction.
+        gray16 = img.format == "PNG" and img.mode in ("I", "I;16")
+        if gray16:
+            transparent = img.info.get("transparency")
+            mask = Image.fromarray(np.asarray(img) == transparent) if transparent is not None else None
+            img = img.convert("F")
+            if mask is not None:
+                # Resolve the exact transparency key before interpolating.
+                img.paste(0, mask=mask)
         img.thumbnail((step.segments,step.segments))
         if min(img.size)<2:
             raise ValueError("Increase segments or reduce image aspect ratio")
         # Respect camera orientation before mapping displayed rows onto model Y.
-        rgba = ImageOps.exif_transpose(img).convert("RGBA")
-        gray = np.asarray(rgba.convert("L"),dtype=float)*np.asarray(rgba.getchannel("A"))/65025
+        oriented = ImageOps.exif_transpose(img)
+        if gray16:
+            # Bicubic interpolation can overshoot near a sharp step.
+            gray = np.clip(np.asarray(oriented, dtype=float), 0, 65535) / 65535
+        else:
+            rgba = oriented.convert("RGBA")
+            gray = np.asarray(rgba.convert("L"),dtype=float)*np.asarray(rgba.getchannel("A"))/65025
     rows, cols = gray.shape
     x,y = np.meshgrid(np.linspace(-width/2,width/2,cols),np.linspace(-height/2,height/2,rows))
     top = np.column_stack((x.ravel(), y.ravel(), backing+relief*gray[::-1].ravel()))
@@ -852,6 +867,7 @@ def sculta_compose(steps: Annotated[list[Part], Field(min_length=1,max_length=64
     Stroke [radius] sweeps a ball along a 3D center path of XYZ triples for grooves or beads.
     round_box or chamfer_box [width,depth,height,edge] treats all edges.
     heightmap [width,height,backing,relief] uses a PNG/JPEG filename and starts at Z=0.
+    For 16-bit grayscale PNGs, height above the backing is relief * gray / 65535.
     For text/outline set wrap_radius to wrap around Z at the -Y side, matching cylinder segments.
     Saves a new file. Use cutters longer than stock for through holes.
     """
