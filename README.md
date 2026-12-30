@@ -266,6 +266,10 @@ Both meshes use the same float32 coordinates. Export stops before writing files 
 
 Set `radius` from zero to half the shorter side. The upper limit gives a horizontal or vertical slot, or a circle for equal sides. DXF profiles use circular arcs. The CSV adds `radius_mm` when a radius is nonzero. Features remain axis-aligned with flat floors.
 
+当宽和高都等于半径的两倍时，型腔为圆形。原始图纸和尺寸表保留型腔标注。STEP 回读时，工具按几何形状将其识别为同位置、同直径、同深度的平底盲孔。
+
+The drawing and CSV label a circular pocket as `POCKET`. When reading the STEP geometry back, Sculta recognizes it as a flat-bottom blind hole with the same center, diameter and depth.
+
 Install the optional STEP requirements above and restart MCP. `include_step` returns `paths.step` independently of STL and 3MF. CadQuery builds the solid from dimensions and reopens it to verify validity and volume. Threaded holes still require explicit nominal previews. STEP export applies to plate drawings only.
 
 ##### 六面特征清单 · STEP face inventory

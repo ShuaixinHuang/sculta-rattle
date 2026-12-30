@@ -1003,13 +1003,18 @@ async def exercise(folder):
         assert set(folder.iterdir()) == before
         import importlib.util
         step_ready = importlib.util.find_spec("cadquery") is not None
+        # The final square keeps short straight sides at R2.999. Only R3 is a circle.
         curves = [dict(x=30,y=20,width=40,height=16,depth=5,radius=8),
                   dict(x=30,y=55,width=40,height=24,depth=8,radius=4),
-                  dict(x=75,y=40,width=12,height=48,depth=5,radius=6)]
-        rounded = (await invoke("plate_drawing", **plate_args, holes=[], pockets=curves,
+                  dict(x=75,y=40,width=12,height=48,depth=5,radius=6),
+                  dict(x=88,y=70,width=6,height=6,depth=3,radius=2.999)]
+        circle = dict(x=88,y=10,width=6,height=6,depth=3,radius=3)
+        rounded = (await invoke("plate_drawing", **plate_args, holes=[], pockets=curves+[circle],
                                 include_models=True, include_step=step_ready)).structuredContent
         area_loss = (4-math.pi)*(8**2*5+4**2*8+6**2*5)
         expected = 100*80*20-40*16*5-40*24*8-12*48*5+area_loss
+        expected -= (6*6-(4-math.pi)*2.999**2)*3 + math.pi*3**2*3
+        assert rounded["pocket_count"] == 5 and rounded["hole_count"] == 0
         assert math.isclose(rounded["net_volume_mm3"],expected)
         assert math.isclose(rounded["mesh_volume_mm3"],expected,rel_tol=1e-5)
         for bad_name in ("../plate.step", "model.obj", "missing.stp"):
@@ -1020,8 +1025,12 @@ async def exercise(folder):
             before = set(folder.iterdir())
             plan = (await invoke("step_plan", filename=source.name, export_csv=False)).structuredContent
             assert plan["faces"] == ["+Z"] and plan["paths"] == {}
+            # STEP geometry cannot distinguish a circular pocket from a flat-bottom blind hole.
+            blind, = [op for op in plan["operations"] if op["kind"] == "BLIND"]
+            assert (blind["u_mm"], blind["v_mm"], blind["diameter_mm"], blind["depth_mm"]) == (88,10,6,3)
             scan = (await invoke("step_plate", filename=source.name, draw=False)).structuredContent
             assert scan["paths"] == {} and set(folder.iterdir()) == before
+            assert scan["parameters"]["holes"] == [dict(x=88,y=10,diameter=6,depth=3)]
             assert scan["parameters"]["pockets"] == sorted(curves,key=lambda p:p["y"])
             replay = (await invoke("plate_drawing", **scan["parameters"])).structuredContent
             assert math.isclose(replay["net_volume_mm3"],expected)
@@ -1029,10 +1038,13 @@ async def exercise(folder):
             assert set(derived["paths"]) == {"pdf","dxf","csv"}
             assert Path(rounded["paths"]["step"]).read_bytes().startswith(b"ISO-10303-21")
         contours = list(ezdxf.readfile(rounded["paths"]["dxf"]).modelspace())[1:]
-        assert [len(e) for e in contours] == [6,8,6]
+        assert [len(e) for e in contours] == [6,8,6,8,4]
+        assert contours[-1].dxf.layer == "POCKET_Z3"
         assert all(e.closed and sum(bool(v[4]) for v in e)==4 for e in contours)
         with open(rounded["paths"]["csv"], newline="") as stream:
-            assert [float(r["radius_mm"]) for r in csv.DictReader(stream)] == [8,4,6]
+            rows = list(csv.DictReader(stream))
+            assert [float(r["radius_mm"]) for r in rows] == [8,4,6,2.999,3]
+            assert rows[-1]["type"] == "POCKET"
         before = set(folder.iterdir())
         for bad in [dict(pockets=[curves[0] | dict(radius=9)],holes=[]),
                     dict(pockets=curves,holes=[dict(x=54,y=20,diameter=8)])]:

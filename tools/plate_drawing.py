@@ -371,7 +371,10 @@ def build_plate(cq, width, depth, thickness, features):
         z = thickness-(h.depth or thickness)
         wp = cq.Workplane("XY", origin=(h.x,h.y,z))
         if isinstance(h, Pocket):
-            if h.kind() == "SLOT":
+            if h.width == h.height == 2*h.radius:
+                # At full radius the four fillets would consume every straight edge.
+                tool = wp.circle(h.radius).extrude(h.depth)
+            elif h.kind() == "SLOT":
                 tool = wp.slot2D(max(h.size()),min(h.size()),0 if h.width>h.height else 90).extrude(h.depth)
             else:
                 tool = wp.rect(h.width,h.height).extrude(h.depth)
