@@ -195,6 +195,7 @@ async def exercise(folder):
         vertices = [tuple(map(float, line.split()[1:]))
                     for line in Path(oriented["path"]).read_text().splitlines() if line.startswith("v ")]
         assert max(vertices, key=lambda p: p[2]) == (15, 10, 3)
+        await check_heightmap_16bit(folder, compose)
         for shape in ["round_box","chamfer_box"]:
             stock = await compose([dict(op="base",shape=shape,dimensions=[60,40,6,1])])
             assert stock["dimensions_xyz"] == [60,40,6]
@@ -1010,6 +1011,54 @@ async def exercise(folder):
             assert (await client.call_tool("sculta_plate_drawing", plate_args | bad)).isError
         assert set(folder.iterdir()) == before
         print("Mechanical parts, flange contours and planetary assembly passed")
+
+
+async def check_heightmap_16bit(folder, compose):
+    import numpy as np
+    from PIL import Image
+
+    async def sample(path):
+        result = await compose([dict(op="base", shape="heightmap", filename=path.name,
+                                     dimensions=[3,1,1,4], segments=12)])
+        vertices = [tuple(map(float, line.split()[1:]))
+                    for line in Path(result["path"]).read_text().splitlines() if line.startswith("v ")]
+        # Display order is top to bottom, left to right. Exclude the flat back.
+        heights = [z for x, y, z in sorted(vertices, key=lambda p: (-p[1], p[0])) if z > 0]
+        return result, np.array(heights)
+
+    path = folder / "terrain.png"
+    levels = np.array([[512, 32767, 32768, 65535]]*2, dtype=np.uint16)
+    Image.fromarray(levels).save(path)
+    result, heights = await sample(path)
+    expected = 1 + 4*levels.astype(float)/65535
+    np.testing.assert_allclose(heights, expected.ravel(), rtol=1e-12)
+    assert math.isclose(result["volume"], sum((expected[0, :-1] + expected[0, 1:])/2))
+
+    # Use Pillow's native PNG mode for this version when writing transparency.
+    exif = Image.Exif()
+    exif[274] = 6
+    marked = folder / "terrain-oriented.png"
+    with Image.open(path) as image:
+        image.save(marked, transparency=32768, exif=exif)
+    _, heights = await sample(marked)
+    expected[levels == 32768] = 1
+    np.testing.assert_allclose(heights, np.rot90(expected, -1).ravel(), rtol=1e-12)
+
+    # A steep edge can overshoot both ends during bicubic downsampling.
+    step = np.full((128, 192), 65535, dtype=np.uint16)
+    step[:, 96:] = 0
+    Image.fromarray(step).save(path)
+    result, heights = await sample(path)
+    assert len(heights) == 8*12 and heights.min() == 1 and heights.max() == 5
+    assert math.isclose(result["volume"], 9, rel_tol=1e-6)
+
+    # A transparent region must contribute exactly like black during resizing.
+    step[:, 96:] = 32768
+    Image.fromarray(step).save(path)
+    with Image.open(path) as image:
+        image.save(marked, transparency=32768)
+    _, masked = await sample(marked)
+    np.testing.assert_allclose(masked, heights, rtol=1e-12)
 
 
 async def check_four_bar_precision(invoke):
