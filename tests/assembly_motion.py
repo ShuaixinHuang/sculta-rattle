@@ -155,6 +155,73 @@ async def exercise(folder):
         assert peak["sample"] == 1 and math.isclose(peak["overlap_volume"], 2*d*(2-d))
         assert peak["bounds"] == [[1, -1+d, -1], [1+d, 1, 1]]
 
+        # A radius of 1e12 gives radial displacements of 5e-5 and 2e-4
+        # at 1e-8 and 2e-8 radians. Rounding the rotated radius first
+        # misses the middle collision and invents a collision at the end.
+        for axis, sign in enumerate((1, -1, 1)):
+            u, v = (axis+1) % 3, (axis+2) % 3
+            pivot, angles = [0.]*3, [0.]*3
+            pivot[u] = sign*1e12
+            angles[axis] = math.degrees(sign*2e-8)
+            middle, end = [0.]*3, [0.]*3
+            middle[u], middle[v] = sign*(2+2.5e-5), -10000
+            end[u], end[v] = sign*(2+2.25e-4), -20000
+            parts = [cube("slide", 0), cube("middle", *middle), cube("end", *end)]
+            report = (await run(parts=parts, moving="slide", rotation_deg=angles,
+                                pivot=pivot, samples=3)).structuredContent
+            assert report["interfering_samples"] == 1
+            peak = report["worst_interference"]
+            assert peak["sample"] == 1 and peak["second"] == "middle", peak
+            assert math.isclose(peak["overlap_volume"], 1e-4, rel_tol=1e-7)
+            with Path(report["csv"]).open() as stream:
+                rows = list(csv.DictReader(stream))
+            assert [r["status"] for r in rows] == ["separate"]*2 + ["interference"] + ["separate"]*3
+
+        # At sample 15, 624*15/26 is exactly one revolution. Computing the
+        # fraction first shifts the cube almost 0.001 along the tangent.
+        for sign in (-1, 1):
+            parts = [cube("slide", 0), cube("stop", 0, sign*2.0005)]
+            report = (await run(parts=parts, moving="slide", pivot=[1e12, 0, 0],
+                                rotation_deg=[0, 0, sign*624], samples=27)).structuredContent
+            assert report["interfering_samples"] == 0 and "png" not in report
+            with Path(report["csv"]).open() as stream:
+                assert list(csv.DictReader(stream))[15]["status"] == "separate"
+
+        # A long linear stroke centers the slide at zero at sample 7.
+        # Rounding 7/10 first can put it against the wrong stop.
+        parts = [cube("slide", -4.9e11), cube("right", 2-2.5e-5), cube("left", -2-2.5e-5)]
+        report = (await run(parts=parts, moving="slide", travel=[7e11, 0, 0],
+                            samples=11)).structuredContent
+        peak = report["worst_interference"]
+        assert peak["sample"] == 7 and peak["second"] == "right"
+        assert math.isclose(peak["overlap_volume"], 1e-4)
+
+        # Apply X, Y, Z in order. The Z shift from the pivot is exactly
+        # -1e12*cos(60 degrees), cancelled by travel. Only the nearer stop
+        # cuts the rotated cube, in a triangular prism of depth 2e-5.
+        half = (1 + math.sqrt(3))/2
+        depth = 2e-5
+        parts = [cube("slide", 0), cube("near", 0, 0, 1+half-depth),
+                 cube("far", 0, 0, 1+half+depth)]
+        report = (await run(parts=parts, moving="slide", pivot=[0, 1e12, 0],
+                            rotation_deg=[90, 60, 90], travel=[0, -133974596215.56136, 5e11],
+                            samples=2)).structuredContent
+        peak = report["worst_interference"]
+        assert peak["sample"] == 1 and peak["second"] == "near"
+        assert math.isclose(peak["overlap_volume"], 4*depth**2/math.sqrt(3), rel_tol=1e-7)
+        with Path(report["csv"]).open() as stream:
+            assert [r["status"] for r in csv.DictReader(stream)] == [
+                "separate", "separate", "interference", "separate"]
+
+        # A part centered on the distant pivot keeps its full local shape
+        # when the final travel brings it back to the origin.
+        parts = [dict(name="slide", filename="distant.obj"), cube("stop", 1+math.sqrt(2)-d)]
+        report = (await run(parts=parts, moving="slide", pivot=[1e12, 0, 0],
+                            rotation_deg=[0, 0, 45], travel=[-1e12, 0, 0],
+                            samples=2)).structuredContent
+        peak = report["worst_interference"]
+        assert peak["sample"] == 1 and math.isclose(peak["overlap_volume"], 2*d*d, rel_tol=1e-7)
+
         before = set(folder.iterdir())
         for change in [dict(moving="unknown"), dict(samples=1), dict(samples=302)]:
             assert (await client.call_tool(tool, dict(args, **change))).isError

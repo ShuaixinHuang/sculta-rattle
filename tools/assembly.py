@@ -28,15 +28,20 @@ class Instance(BaseModel):
     offset: Vector = (0, 0, 0)
 
 
-def _mate(solid, item, parent):
-    # Mating removes the source position. Rotate about a local origin on
-    # distant axes so the original coordinates cannot swamp the fit.
+def local_frame(solid):
+    """Center distant axes and return the solid and its local origin in world coordinates."""
     lo, hi = np.asarray(solid.bounding_box()).reshape(2, 3)
     origin = np.where(measurement_origin(lo, hi) != 0, (lo+hi)*.5, 0.)
     if origin.any():
         solid = solid.translate((-origin).tolist())
         # Manifold combines lazy transforms. Apply the shift before rotation.
         solid.status()
+    return solid, origin
+
+
+def _mate(solid, item, parent):
+    # Mating removes the source position. Rotate locally to preserve the fit.
+    solid, _ = local_frame(solid)
     solid = solid.rotate(item.rotate_deg)
     own = np.asarray(solid.bounding_box()).reshape(2, 3)
     # A world offset can also cancel the parent's large coordinates.

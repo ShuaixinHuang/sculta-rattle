@@ -471,6 +471,8 @@ Call `sculta_assemble` with closed model basenames from the output folder. Repla
 
 两个端点都分离。按 0 起算，第 2、6 个采样位置接触，编号 3–5 干涉，编号 4 的重叠体积最大，为 8 立方单位。CSV 记录每对零件每次采样的状态和体积。若有干涉，PNG 在 XY、XZ、YZ 三个平面用红色标出最大干涉对应的实际交集。采样之间的短暂碰撞可能漏检，请按最小特征尺寸和运动速度增加采样数。
 
+采样时，程序用采样编号计算转角和行程，在局部坐标中旋转零件，以保留远处支点造成的微小位移。输入网格和最终世界坐标仍受双精度限制。检查精细间隙时，尽量让接触区域靠近原点。
+
 After static placement, only `moving` moves. At fraction t, rotate it by
 t × `rotation_deg` in XYZ order around world point `pivot`, then translate by
 t × `travel`. All three vectors default to zero. Mates do not follow the moving part.
@@ -479,6 +481,11 @@ The CSV includes both endpoints and distinguishes contact from positive volume.
 resolved in input order. The latter includes world-space intersection bounds.
 Both are null and no PNG is written when no sampled pair overlaps. This is
 discrete sampling and cannot certify a collision-free path.
+
+The sampler derives angles and travel from the sample index and rotates the
+mesh in local coordinates to preserve small displacements around distant
+pivots. Input vertices and final world coordinates still use double precision.
+Keep the contact region near the origin when checking fine clearances.
 
 Use 2–301 samples (default 31). Static assembly limits apply. The sum of both
 triangle counts over tested pairs times the sample count may not exceed 5 million.
