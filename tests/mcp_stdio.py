@@ -1050,6 +1050,18 @@ async def exercise(folder):
             derived = (await invoke("step_plate", filename=source.name)).structuredContent
             assert set(derived["paths"]) == {"pdf","dxf","csv"}
             assert Path(rounded["paths"]["step"]).read_bytes().startswith(b"ISO-10303-21")
+            # Both tools would normally write files for this plate. A loose
+            # guide curve in the STEP should stop them before any output.
+            import cadquery as cq
+            plate = cq.importers.importStep(str(source)).val()
+            guide = cq.Edge.makeLine((0,0,25), (100,80,25))
+            mixed_step = folder / "plate-with-guide.step"
+            cq.exporters.export(cq.Compound.makeCompound([plate, guide]), str(mixed_step))
+            before = set(folder.iterdir())
+            for tool in ("sculta_step_plate", "sculta_step_plan"):
+                rejected = await client.call_tool(tool, dict(filename=mixed_step.name))
+                assert rejected.isError and "one valid STEP solid" in str(rejected.content)
+                assert set(folder.iterdir()) == before
         contours = list(ezdxf.readfile(rounded["paths"]["dxf"]).modelspace())[1:]
         assert [len(e) for e in contours] == [6,8,6,8,4]
         assert contours[-1].dxf.layer == "POCKET_Z3"
