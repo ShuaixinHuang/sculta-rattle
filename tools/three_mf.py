@@ -1,11 +1,13 @@
 """Single-solid 3MF Core interchange for Sculta MCP."""
 # SPDX-License-Identifier: GPL-3.0-or-later
 from array import array
+from decimal import Decimal, localcontext
 from io import BytesIO
 from string import ascii_lowercase, ascii_uppercase
 from time import localtime
 from xml.etree.ElementTree import TreeBuilder
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
+from zlib import compress, decompress
 
 import numpy as np
 from defusedxml.ElementTree import XMLParser, parse
@@ -81,7 +83,9 @@ class _ModelBuilder:
     def __init__(self):
         self.tree = TreeBuilder()
         self.path = []
-        self.coords = array("d")
+        self.vertex_count = 0
+        self.coords = []
+        self.pending = []
         self.indices = array("q")
 
     def start(self, tag, attrs):
@@ -89,9 +93,14 @@ class _ModelBuilder:
         # Match direct Core children only. Extension data may contain the
         # same tag names, including nested Core elements.
         if self.path == self._vertex:
-            if len(self.coords) // 3 >= 3*FACES:
+            if self.vertex_count >= 3*FACES:
                 raise ValueError("Too many 3MF vertices")
-            self.coords.extend((float(attrs["x"]), float(attrs["y"]), float(attrs["z"])))
+            # The build transform follows the mesh. Retain the original
+            # numbers in compact blocks until we know the placement.
+            self.vertex_count += 1
+            self.pending.extend((attrs["x"], attrs["y"], attrs["z"]))
+            if len(self.pending) == 3*512:
+                self._flush_vertices()
         elif self.path == self._triangle:
             if len(self.indices) // 3 >= FACES:
                 raise ValueError("Too many 3MF triangles")
@@ -104,8 +113,21 @@ class _ModelBuilder:
             self.tree.end(tag)
         self.path.pop()
 
+    def _flush_vertices(self):
+        # XML cannot contain a NUL, including inside a numeric attribute.
+        self.coords.append(compress("\0".join(self.pending).encode(), 1))
+        self.pending.clear()
+
     def close(self):
+        if self.pending:
+            self._flush_vertices()
         return self.tree.close()
+
+    def batches(self):
+        # Release each block as its coordinates enter the output array.
+        self.coords.reverse()
+        while self.coords:
+            yield decompress(self.coords.pop()).decode().split("\0")
 
 
 def read_part(archive, name, limit, target=None):
@@ -125,6 +147,51 @@ def read_part(archive, name, limit, target=None):
     with archive.open(info) as stream:
         parser = XMLParser(target=target, forbid_dtd=True)
         return parse(stream, parser=parser).getroot()
+
+
+def _read_points(model, transform):
+    """Resolve the build placement before rounding nearly cancelling sums."""
+    coords = array("d")
+    if transform is None:
+        for fields in model.batches():
+            coords.extend(map(float, fields))
+        return np.frombuffer(coords, dtype=np.float64).reshape(-1, 3), False
+
+    tokens = transform.split()
+    matrix = np.array([float(x) for x in tokens]).reshape(4, 3)
+    if not np.isfinite(matrix).all():
+        raise ValueError("Invalid 3MF transform")
+    linear, shift = matrix[:3], matrix[3]
+    # Only the sign is needed. The determinant itself can underflow even
+    # when all three scale factors and the transformed mesh are representable.
+    sign, log_volume = np.linalg.slogdet(linear)
+    if not sign or not np.isfinite(log_volume):
+        raise ValueError("Invalid 3MF transform")
+
+    with localcontext() as ctx:
+        ctx.prec = 64
+        columns = []
+        for axis in range(3):
+            coeffs = [ctx.create_decimal(Decimal(token)) for token in tokens[axis::3]]
+            terms = [(j, value) for j, value in enumerate(coeffs[:3]) if value]
+            columns.append((terms, coeffs[3]))
+        for fields in model.batches():
+            source = np.fromiter(map(float, fields), np.float64).reshape(-1, 3)
+            with np.errstate(invalid="ignore", over="ignore"):
+                target = source @ linear
+                target += shift
+                scale = np.abs(source) @ np.abs(linear) + np.abs(shift)
+            # If cancellation loses a bit or more, recompute that coordinate
+            # from the XML numbers. Other shells cannot mask a local loss.
+            for axis, (terms, offset) in enumerate(columns):
+                affected = np.flatnonzero(np.abs(target[:, axis]) < scale[:, axis]*.5)
+                for i in affected.tolist():
+                    value = offset
+                    for j, factor in terms:
+                        value += Decimal(fields[3*i+j])*factor
+                    target[i, axis] = float(value)
+            coords.frombytes(target.tobytes())
+    return np.frombuffer(coords, dtype=np.float64).reshape(-1, 3), sign < 0
 
 
 def unpack(path):
@@ -155,22 +222,16 @@ def unpack(path):
         raise ValueError("Expected one vertex table and one triangle table")
     if not model.coords or not model.indices:
         raise ValueError("Expected a non-empty 3MF mesh")
-    p = np.frombuffer(model.coords, dtype=np.float64).reshape(-1, 3)
     f = np.frombuffer(model.indices, dtype=np.int64).reshape(-1, 3)
-    del model  # The views own the buffers until compaction or transformation.
-    if f.min() < 0 or f.max() >= len(p):
+    if f.min() < 0 or f.max() >= model.vertex_count:
         raise ValueError("Invalid 3MF vertex index")
-    p, f = _compact(p, f)
     unit = root.get("unit", "millimeter")
     if unit not in UNITS:
         raise ValueError("Unsupported 3MF unit")
-    if "transform" in items[0].attrib:
-        m = np.array([float(x) for x in items[0].attrib["transform"].split()]).reshape(4,3)
-        if not np.isfinite(m).all() or np.linalg.det(m[:3]) == 0:
-            raise ValueError("Invalid 3MF transform")
-        p = p @ m[:3] + m[3]
-        if np.linalg.det(m[:3]) < 0:
-            f = f[:, [0,2,1]]
+    p, mirrored = _read_points(model, items[0].get("transform"))
+    p, f = _compact(p, f)
+    if mirrored:
+        f = f[:, [0,2,1]]
     if unit != "millimeter":
         p *= UNITS[unit]
     return p, f, unit

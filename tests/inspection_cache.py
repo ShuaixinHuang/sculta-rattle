@@ -157,17 +157,83 @@ class ThreeMFImportTest(unittest.TestCase):
                 '<vertex x="0" y="1" z="1e-9"/>')
     triangle = '<triangle v1="2" v2="0" v3="1"/>'
 
-    def read_mesh(self, vertices, triangles, prefix=""):
+    def read_mesh(self, vertices, triangles, prefix="", *, transform=None, unit="millimeter"):
         data = BytesIO()
+        placement = f' transform="{transform}"' if transform is not None else ""
         with ZipFile(data, "w", ZIP_DEFLATED) as archive:
             archive.writestr("_rels/.rels", f'<Relationships xmlns="{three_mf.REL}">'
                              f'<Relationship Target="/part.model" Id="r" Type="{three_mf.MODEL}"/>'
                              '</Relationships>')
-            archive.writestr("part.model", f'{prefix}<model xmlns="{three_mf.CORE}" xmlns:e="urn:extra">'
+            archive.writestr("part.model", f'{prefix}<model unit="{unit}" '
+                             f'xmlns="{three_mf.CORE}" xmlns:e="urn:extra">'
                              '<resources><object id="5"><mesh>'
                              f'<vertices>{vertices}</vertices><triangles>{triangles}</triangles>'
-                             '</mesh></object></resources><build><item objectid="5"/></build></model>')
+                             f'</mesh></object></resources><build><item objectid="5"{placement}/></build></model>')
         return three_mf.unpack(data)
+
+    def test_transformed_positions_survive_cancellation(self):
+        # The nearest X vertex is itself offset from the translation center.
+        # The Y shear is smaller than one step at the original X position.
+        vertices = ('<vertex x="1000000000000000.125" y="0" z="0"/>'
+                    '<vertex x="1000000000000000.25" y="0" z="0"/>'
+                    '<vertex x="1000000000000000.125" y="0.03125" z="2"/>'
+                    '<vertex x="-1e16" y="0" z="0"/>')  # Unused.
+        transform = "1.5 0 0 1 1 0 0 0 -1 -1500000000000000 0 5"
+        points, faces, _ = self.read_mesh(vertices, self.triangle, transform=transform)
+        np.testing.assert_array_equal(points, [[.1875, 0, 5], [.375, 0, 5], [.21875, .03125, 3]])
+        np.testing.assert_array_equal(faces, [[2, 1, 0]])
+        # The same detail is representable even after only partial cancellation.
+        partial = transform.replace("-1500000000000000", "-1400000000000000")
+        shifted, _, _ = self.read_mesh(vertices, self.triangle, transform=partial)
+        np.testing.assert_array_equal(shifted[:, 0] - 1e14, points[:, 0])
+
+    def test_decimal_vertices_recovered_before_rounding(self):
+        # The first two coordinates become identical if parsed as float64
+        # before placement, even though their translated values are distinct.
+        vertices = ('<vertex x="1000000000000000.1" y="0" z="0"/>' +
+                    '<vertex x="1e16" y="0" z="0"/>'*511 +  # Unused rows span the batch boundary.
+                    '<vertex x=" 1000000000000000.12 " y="0" z="0"/>'
+                    '<vertex x="1000000000000000.1" y="1" z="0"/>')
+        triangle = '<triangle v1="513" v2="0" v3="512"/>'
+        transform = "1 0 0 0 1 0 0 0 1 -1000000000000000.1 0 0"
+        points, faces, _ = self.read_mesh(vertices, triangle, transform=transform)
+        np.testing.assert_array_equal(points, [[0, 0, 0], [.02, 0, 0], [0, 1, 0]])
+        np.testing.assert_array_equal(faces, [[2, 0, 1]])
+
+    def test_separated_shells_cannot_hide_local_detail(self):
+        # A distant second shell prevents centering the whole model in X.
+        vertices = ('<vertex x="500000000000000" y="0" z="0"/>'
+                    '<vertex x="500000000000000.0625" y="0" z="0"/>'
+                    '<vertex x="500000000000000" y="1" z="0"/>'
+                    '<vertex x="-1" y="0" z="0"/><vertex x="1" y="0" z="0"/>'
+                    '<vertex x="0" y="1" z="0"/>')
+        triangles = self.triangle + '<triangle v1="3" v2="4" v3="5"/>'
+        transform = "1.5 0 0 0 1 0 0 0 1 -750000000000000 0 0"
+        points, faces, _ = self.read_mesh(vertices, triangles, transform=transform)
+        np.testing.assert_array_equal(points[:3], [[0, 0, 0], [.09375, 0, 0], [0, 1, 0]])
+        np.testing.assert_array_equal(points[3:, 0] + 7.5e14, [-1.5, 1.5, 0])
+        np.testing.assert_array_equal(faces, [[2, 0, 1], [3, 4, 5]])
+
+    def test_decimal_scale_and_translation_before_unit_conversion(self):
+        vertices = ('<vertex x="-1000000000000000" y="0" z="0"/>'
+                    '<vertex x="-1000000000000001" y="1" z="0"/>'
+                    '<vertex x="-1000000000000002" y="0" z="1"/>')
+        transform = "0.1 0 0 0 1 0 0 0 1 100000000000000.005 2 -4"
+        points, faces, unit = self.read_mesh(vertices, self.triangle, transform=transform, unit="meter")
+        self.assertEqual(unit, "meter")
+        np.testing.assert_allclose(points, [[5, 2000, -4000], [-95, 3000, -4000],
+                                            [-195, 2000, -3000]], rtol=1e-15)
+        np.testing.assert_array_equal(faces, [[2, 0, 1]])
+
+    def test_tiny_invertible_transform_preserves_winding(self):
+        # Its determinant underflows float64, but each transformed coordinate fits.
+        vertices = ('<vertex x="1e110" y="0" z="0"/><vertex x="0" y="1e110" z="0"/>'
+                    '<vertex x="0" y="0" z="1e110"/>')
+        for sign in (1, -1):
+            transform = f"{sign}e-110 0 0 0 1e-110 0 0 0 1e-110 0 0 0"
+            points, faces, _ = self.read_mesh(vertices, self.triangle, transform=transform)
+            np.testing.assert_allclose(points, np.diag([sign, 1, 1]), rtol=1e-15)
+            np.testing.assert_array_equal(faces, [[2, 0, 1] if sign > 0 else [2, 1, 0]])
 
     def test_only_direct_core_rows_are_counted(self):
         # Ignore both extension tags and Core rows nested in extension data.

@@ -893,6 +893,27 @@ async def exercise(folder):
             assert math.isclose(check["volume"], 23040)
             _, y, z = original["bounds_min"]
             assert check["bounds_min"] == [7-2*original["bounds_max"][0], y+3, z-5]
+        # Scaling these two X planes before cancelling their large offset
+        # rounds their separation to 0.25. Both exports must retain 0.1875.
+        far_model = ElementTree.fromstring(entries[mesh])
+        for v in far_model.findall(".//{*}vertex"):
+            v.set("x", "1000000000000000.125" if float(v.get("x")) > 0 else "1000000000000000")
+            v.set("y", "1" if float(v.get("y")) > 0 else "-1")
+            v.set("z", "2" if float(v.get("z")) > 0 else "-2")
+        far_model.find(".//{*}item").set(
+            "transform", "-1.5 0 0 0 1 0 0 0 1 1500000000000000 0 0")
+        far_file = folder/"far-placed.3mf"
+        with ZipFile(far_file, "w") as archive:
+            for key, data in entries.items():
+                archive.writestr(key, ElementTree.tostring(far_model) if key == mesh else data)
+        before = far_file.read_bytes()
+        for fmt in ("obj", "stl"):
+            out = (await invoke("3mf", filename=far_file.name, format=fmt)).structuredContent
+            check = await inspect(Path(out["path"]).name, expected_xyz=[.1875, 2, 4], tolerance=0)
+            assert check["solid_check_passed"] and check["dimensions_match"], check
+            assert check["bounds_min"] == [-.1875, -1, -2] and check["bounds_max"] == [0, 1, 2]
+            assert check["volume"] == 1.5
+        assert far_file.read_bytes() == before
         modified("singular.3mf", b'<item objectid="1"',
                  b'<item objectid="1" transform="0 0 0 0 1 0 0 0 1 0 0 0"')
         modified("oversized.3mf", b'<item objectid="1"',
