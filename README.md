@@ -543,7 +543,11 @@ Repeat inspections · Each call validates the file and hashes the bytes it reads
 
 大模型检查压测（Linux） · After building the CLI and installing MCP dependencies, run `python3 tests/bench_inspect.py --parallel`. Each worker checks a 262,144-triangle torus. The script reports three fresh-process runs per format (inspection milliseconds excluding imports, peak process RSS in MiB, volume), then checks four concurrent processes. Omit `--parallel` on memory-limited hosts. Existing per-file limits still apply.
 
-**OBJ 导出基准 · OBJ export benchmark**
+**OBJ 读写基准 · OBJ import and export benchmarks**
+
+运行 `make` 并安装 MCP 依赖后，用 `python3 tests/bench_obj_import.py` 测量三角面球体和分组四边面圆环的 OBJ 读取耗时。加上 `--baseline /path/to/previous/tools/sculta_mcp.py` 可让两版读取相同的文件，逐字节核对顶点坐标和三角形索引。
+
+After building the CLI and installing the MCP dependencies, run `python3 tests/bench_obj_import.py` to time parsing a triangle sphere and a torus with grouped quads. It reports the median of five warm runs without disk I/O and measures peak allocations separately with `tracemalloc`. Add `--baseline /path/to/previous/tools/sculta_mcp.py` to compare both readers on the same files and check the resulting vertex and triangle arrays byte for byte.
 
 安装 MCP 依赖后，运行 `python3 tests/bench_obj.py` 测量单件网格和双零件装配的 OBJ 编码。加上 `--baseline /path/to/previous/tools/sculta_mcp.py`，即可与旧版对比耗时和峰值分配，并逐字节核对两份 OBJ。装配计时包含爆炸图所需数组的准备，均不含绘图和写盘。
 
