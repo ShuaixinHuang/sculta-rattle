@@ -5,7 +5,8 @@ import numpy as np
 import base64
 import json
 from mcp.types import CallToolResult, TextContent, ImageContent
-from mesh_ops import arrays, measurement_origin, render_views, repair_mesh, simplify_mesh, write_obj_mesh
+from mesh_ops import (arrays, measurement_origin, render_views, repair_mesh, simplify_mesh,
+                      triangle_normals, write_obj_mesh)
 from section_export import section_bytes, slice_mesh
 from assembly_motion import sweep
 from assembly import Axis, Instance, place, check_pairs, layout, export_geometry, bill
@@ -614,14 +615,6 @@ def referenced_bounds(points, triangles):
     lo = np.array([axis.min(where=mask, initial=np.inf) for axis in points.T])
     hi = np.array([axis.max(where=mask, initial=-np.inf) for axis in points.T])
     return lo, hi, unused
-
-
-def triangle_normals(points, triangles):
-    """Yield unnormalized face normals in bounded batches, preserving face order."""
-    for start in range(0, len(triangles), 32768):
-        chunk = triangles[start:start+32768]
-        a, b, c = (points[chunk[:, i]] for i in range(3))
-        yield np.cross(b-a, c-a)
 
 
 def check_triangle_areas(points, triangles):

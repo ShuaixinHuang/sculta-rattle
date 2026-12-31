@@ -547,6 +547,12 @@ Repeat inspections · Each call validates the file and hashes the bytes it reads
 
 大模型检查压测（Linux） · After building the CLI and installing MCP dependencies, run `python3 tests/bench_inspect.py --parallel`. Each worker checks a 262,144-triangle torus. The script reports three fresh-process runs per format (inspection milliseconds excluding imports, peak process RSS in MiB, volume), then checks four concurrent processes. Omit `--parallel` on memory-limited hosts. Existing per-file limits still apply.
 
+**网格修复基准 · Mesh repair benchmark**
+
+安装 MCP 依赖后，运行 `python3 tests/bench_repair.py` 测量共享顶点、每个三角面独立使用顶点和大量顶点未被引用时的修复开销。每组输入共 10 万个三角面，包含重复面和退化面。加上 `--baseline /path/to/previous/tools/mesh_ops.py` 可对比两版，并逐字节核对修复后的顶点和三角形索引。
+
+With the MCP dependencies installed, run `python3 tests/bench_repair.py` to measure repair of the same 100,000 triangles with shared vertices, split corners and unused vertices. The script reports the median of five warm runs without file I/O and measures peak allocations separately with `tracemalloc`. Add `--baseline /path/to/previous/tools/mesh_ops.py` to compare versions. Each result must match the clean sphere's sorted vertices and remapped faces byte for byte.
+
 **OBJ 读写基准 · OBJ import and export benchmarks**
 
 运行 `make` 并安装 MCP 依赖后，用 `python3 tests/bench_obj_import.py` 测量三角面球体和分组四边面圆环的 OBJ 读取耗时。加上 `--baseline /path/to/previous/tools/sculta_mcp.py` 可让两版读取相同的文件，逐字节核对顶点坐标和三角形索引。
