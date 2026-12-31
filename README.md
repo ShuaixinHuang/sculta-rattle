@@ -489,6 +489,9 @@ triangle counts over tested pairs times the sample count may not exceed 5 millio
 
 Choose a closed OBJ or binary STL in the output folder. The plane uses an **absolute coordinate** strictly inside the object's range. X, Y and Z cuts return YZ, ZX and XY coordinates respectively. For a centered 40 × 24 × 12 box, Z=0 yields a 40 × 24 rectangle, area 960 and perimeter 128.
 
+若首次切片可能漏掉远处零件的轮廓，工具会沿截面内的空隙分组，在各组附近重新切片，再将轮廓还原到模型坐标。内腔与外壳一起计算。例如，平行于底面切过两个分开的、轴对齐的立方体中心，边长分别为 8 和 2 时，净面积为 68，轮廓总长为 40，整体尺寸包含两者之间的间隔。
+
+- If a slice may be missing contours, Sculta retries in local groups separated by gaps along either drawing axis. Cavities stay with their enclosing shells. SVG and DXF retain the original model coordinates.
 - SVG (default) uses even-odd fill to display cavities. DXF writes closed R12 polylines in model coordinates. Set the matching units when importing into CAD.
 - `area` excludes holes. `perimeter` adds every boundary. `dimensions_uv` spans all contours. Curved surfaces follow the mesh facets. No kerf compensation is applied.
 - Export stops if rounding to model coordinates merges adjacent corners, folds a corner significantly, reverses a contour or changes its area by more than 0.1%. Each hole is checked separately. Move the model closer to the origin and adjust the slice offset accordingly.

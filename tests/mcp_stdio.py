@@ -475,8 +475,18 @@ async def exercise(folder):
         paths = ezdxf.readfile(side["path"]).modelspace()
         vertices = {(p.x, p.y) for line in paths for p in line.points()}
         assert {(y+u, z+v) for u in (-5,-1,1,5) for v in (-1,1)} <= vertices
+        # With one common slice tolerance, only the larger cube survived.
+        distant = await compose([dict(op=op, shape="box", dimensions=[n]*3, translate=[u,0,0])
+                                 for op, n, u in (("base", 8, -1e12), ("union", 2, 1e12))])
+        pair_name = Path(distant["path"]).name
+        both = (await invoke("section", filename=pair_name)).structuredContent
+        assert both["contours"] == 2 and both["area"] == 68 and both["perimeter"] == 40
+        assert both["dimensions_uv"] == [2e12+5, 8]
+        small = (await invoke("section", filename=pair_name, axis="x", offset=1e12)).structuredContent
+        assert small["contours"] == 1 and small["area"] == 4 and small["perimeter"] == 8
         before = set(folder.iterdir())
-        for args in [dict(filename=name, offset=z+1), dict(filename=block_name, offset=6),
+        for args in [dict(filename=pair_name, axis="x", offset=0),
+                     dict(filename=name, offset=z+1), dict(filename=block_name, offset=6),
                      dict(filename=block_name, offset=-40),
                      dict(filename="../bad.stl"), dict(filename=block_name, axis="w")]:
             assert (await client.call_tool("sculta_section", args)).isError
