@@ -12,6 +12,8 @@ Dim = Annotated[float, Field(gt=0.0001, le=100000, allow_inf_nan=False)]
 Bore = Annotated[float, Field(ge=0, le=100000, allow_inf_nan=False)]
 Fmt = Literal["obj", "stl"]
 Teeth = Annotated[int, Field(ge=18, le=120)]
+_CYLINDER_SEGMENTS = 96
+_BOLT_HOLE_SEGMENTS = 48
 
 
 def planetary_layout(sun_teeth, planet_teeth, planets, module):
@@ -85,8 +87,42 @@ def helix(mean_diameter, wire, pitch, turns):
     return md.Manifold(md.Mesh64(points,np.asarray(faces,dtype=np.uint64)))
 
 
+def _check_flange_holes(part, thickness, bore, centers, hole_diameter, fmt):
+    """Check the cut and both ends of each hole before writing the mesh."""
+    from scipy.spatial import cKDTree
+
+    if len(part.decompose()) != 1 or part.genus() != len(centers) + int(bore > 0):
+        raise ValueError("Flange must retain one body with separate through holes. "
+                         "Check hole diameters and clearances.")
+
+    # A solid can keep its topology while losing corners of a small cut.
+    # Match the intended polygon on each face, allowing extra split edges.
+    xyz = part.to_mesh64().vert_properties[:, :3]
+    caps = [cKDTree(xyz[np.isclose(xyz[:, 2], z, rtol=md.MIN_RELATIVE_PRECISION, atol=0), :2])
+            for z in (-thickness/2, thickness/2)]
+    rings = [("bolt hole", centers, hole_diameter, _BOLT_HOLE_SEGMENTS)]
+    if bore:
+        rings.append(("center bore", [(0, 0, 0)], bore, _CYLINDER_SEGMENTS))
+    for label, origins, diameter, sides in rings:
+        angles = np.arange(sides)*math.tau/sides
+        ring = np.column_stack((np.cos(angles), np.sin(angles))) * (diameter/2)
+        expected = np.asarray(origins)[:, None, :2] + ring
+        # Limit corner displacement to the sagitta of one original facet.
+        limit = diameter * math.sin(math.pi/(2*sides))**2
+        for cap in caps:
+            distance, index = cap.query(expected)
+            if np.any(distance > limit):
+                raise ValueError(f"Flange {label} loses detail at mesh precision. "
+                                 "Increase its diameter or clearance.")
+            if fmt == "stl":
+                rounded = cap.data[index].astype(np.float32).astype(np.float64)
+                if np.any(np.linalg.norm(rounded - expected, axis=-1) > limit):
+                    raise ValueError(f"Flange {label} loses detail at STL precision. "
+                                     "Use OBJ or increase its diameter.")
+
+
 def register(server, primitive, export):
-    def cylinder(diameter, height, segments=96):
+    def cylinder(diameter, height, segments=_CYLINDER_SEGMENTS):
         return primitive("cylinder", (diameter/2, height), segments)
 
     def drill(blank, bore, height):
@@ -137,18 +173,20 @@ def register(server, primitive, export):
     def sculta_flange(outer: Dim, bore: Bore, thickness: Dim, bolt_circle: Dim,
                       hole_diameter: Dim, holes: Annotated[int, Field(ge=2, le=48)],
                       format: Fmt = "obj") -> dict[str, object]:
-        """Circular flange. All transverse dimensions are diameters. First hole on +X."""
-        if (bolt_circle + hole_diameter >= outer*math.cos(math.pi/96) or
+        """Circular flange. All transverse dimensions are diameters. First hole on +X.
+        Use OBJ if STL rounding distorts the bolt holes."""
+        if (bolt_circle + hole_diameter >= outer*math.cos(math.pi/_CYLINDER_SEGMENTS) or
                 bolt_circle - hole_diameter <= bore or
                 bolt_circle*math.sin(math.pi/holes) <= hole_diameter):
             raise ValueError("Holes must clear each other, the bore and the outer rim")
-        part = drill(cylinder(outer,thickness),bore,thickness)
-        cutter = cylinder(hole_diameter,2*thickness,48)
+        blank = drill(cylinder(outer,thickness),bore,thickness)
+        cutter = cylinder(hole_diameter,2*thickness,_BOLT_HOLE_SEGMENTS)
         centers = [(bolt_circle/2*math.cos(i*math.tau/holes),
                     bolt_circle/2*math.sin(i*math.tau/holes),0) for i in range(holes)]
         tools = [cutter.translate(p) for p in centers]
-        return export("flange",format,part-md.Manifold.batch_boolean(tools,md.OpType.Add),
-                      hole_centers=centers)
+        part = blank - md.Manifold.batch_boolean(tools,md.OpType.Add)
+        _check_flange_holes(part, thickness, bore, centers, hole_diameter, format)
+        return export("flange",format,part,hole_centers=centers)
 
     @server.tool()
     def sculta_coupling(outer: Dim, length: Dim, bore_a: Dim, bore_b: Dim,

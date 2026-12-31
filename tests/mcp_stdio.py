@@ -560,6 +560,7 @@ async def exercise(folder):
                 assert cut["contours"] == 8 and len(result["hole_centers"]) == 6
             if tool == "spring":
                 assert math.isclose(check["dimensions_xyz"][2],32)
+        await check_flange_precision(client, invoke, folder)
         # A radial/vertical section sweeps the same volume at any pitch.
         # Use the actual 16-sided section and 64 angular steps per turn.
         area = 16 * math.sin(math.tau/16) * .5**2 / 2
@@ -1265,6 +1266,43 @@ async def check_heightmap_png(folder, compose):
         image.save(marked, transparency=32768)
     _, masked = await sample(marked)
     np.testing.assert_allclose(masked, heights, rtol=1e-12)
+
+
+async def check_flange_precision(client, invoke, folder):
+    large = dict(outer=100000, bore=10000, thickness=5, bolt_circle=80000, holes=4)
+    before = set(folder.iterdir())
+    # At X=40000 a 0.05 hole shrank to 0.046875 in STL. A 1.0 hole kept
+    # both axis spans but lost precision at intermediate angles.
+    for diameter in (.05, 1):
+        rejected = await client.call_tool("sculta_flange",
+            dict(large, hole_diameter=diameter, format="stl"))
+        assert rejected.isError and "STL precision" in str(rejected.content), rejected.content
+        assert "OBJ" in str(rejected.content)
+
+    # A closed mesh can lose the bore, keep only a few corners of it,
+    # or join it to the bolt holes through a vanishingly thin wall.
+    for args in [
+        dict(outer=10000, bore=1e-8, thickness=5, bolt_circle=40, hole_diameter=5, holes=4),
+        dict(outer=10000, bore=1e-7, thickness=5, bolt_circle=40, hole_diameter=5, holes=4),
+        dict(outer=80, bore=54-1e-11, thickness=8, bolt_circle=60, hole_diameter=6, holes=6),
+    ]:
+        rejected = await client.call_tool("sculta_flange", args)
+        assert rejected.isError and "Flange" in str(rejected.content), rejected.content
+    assert set(folder.iterdir()) == before
+
+    # The same small holes are representable in OBJ, or in STL closer to the axis.
+    obj = (await invoke("flange", **large, hole_diameter=.05)).structuredContent
+    points = [tuple(map(float, line.split()[1:]))
+              for line in Path(obj["path"]).read_text().splitlines() if line.startswith("v ")]
+    for z in (-2.5, 2.5):
+        rim = [(x,y) for x,y,h in points if h == z and math.hypot(x-40000,y) < .1]
+        assert len(rim) >= 48
+        for axis in zip(*rim):
+            assert math.isclose(max(axis)-min(axis), .05, abs_tol=1e-10)
+    stl = (await invoke("flange", outer=80, bore=0, thickness=5, bolt_circle=60,
+                        hole_diameter=.05, holes=7, format="stl")).structuredContent
+    cut = await invoke("section", filename=Path(stl["path"]).name, offset=0)
+    assert cut.structuredContent["contours"] == 8
 
 
 async def check_four_bar_precision(invoke):
