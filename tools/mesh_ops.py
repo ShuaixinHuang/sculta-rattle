@@ -5,6 +5,8 @@ import math
 import numpy as np
 from PIL import Image, ImageDraw
 
+_FACE_BATCH = 8192
+
 
 def arrays(vertices, faces, limit=100000):
     if not faces or sum(len(f)-2 for f in faces) > limit:
@@ -37,19 +39,76 @@ def measurement_origin(lo, hi):
     return np.where(np.abs(nearest) >= hi - lo, nearest, 0.)
 
 
+def triangle_normals(points, triangles):
+    """Yield unnormalized face normals in bounded batches, preserving face order."""
+    for start in range(0, len(triangles), 32768):
+        chunk = triangles[start:start+32768]
+        a, b, c = (points[chunk[:, i]] for i in range(3))
+        yield np.cross(b-a, c-a)
+
+
+def _row_groups(rows):
+    """Return stable lexicographic order and the start of each distinct row."""
+    # Sort numeric columns directly instead of comparing structured records.
+    # Numeric equality groups opposite signs of zero. Stable order preserves
+    # the first referenced copy's sign without rounding nearby positions.
+    order = np.lexsort(rows.T[::-1])
+    starts = np.zeros(len(order), dtype=bool)
+    starts[:1] = True
+    for column in rows.T:
+        values = column[order]
+        starts[1:] |= values[1:] != values[:-1]
+    return order, starts
+
+
+def _weld_positions(points, triangles):
+    # An OBJ can contain many vertices outside the shell being repaired.
+    used = np.zeros(len(points), dtype=bool)
+    used[triangles] = True
+    all_used = used.all()
+    order, starts = _row_groups(points if all_used else points[used])
+    if not all_used:
+        order = np.flatnonzero(used)[order]
+    inverse = np.empty(len(points), dtype=np.int64)
+    inverse[order] = np.cumsum(starts, dtype=np.int64) - 1
+    return points[order[starts]], inverse[triangles]
+
+
+def _clean_faces(points, faces):
+    keep = np.empty(len(faces), dtype=bool)
+    start = 0
+    for normals in triangle_normals(points, faces):
+        keep[start:start+len(normals)] = np.any(normals != 0, axis=1)
+        start += len(normals)
+    if not keep.any():
+        raise ValueError("No nondegenerate triangles remain")
+    if not keep.all():
+        faces = faces[keep]
+    # Compare unordered triples, retaining the first face's winding and the
+    # original order of the surviving faces.
+    order, starts = _row_groups(np.sort(faces, axis=1))
+    return faces if starts.all() else faces[np.sort(order[starts])]
+
+
+def _volume_terms(mesh):
+    from trimesh.triangles import cross
+
+    # Keep Trimesh's edge convention without caching every triangle and
+    # cross product. Use one nearby origin and one sum across all batches.
+    origin = measurement_origin(*mesh.bounds)
+    points, faces = np.asarray(mesh.vertices), np.asarray(mesh.faces)
+    for start in range(0, len(faces), _FACE_BATCH):
+        xyz = points[faces[start:start+_FACE_BATCH]]
+        yield from np.einsum("ij,ij->i", xyz[:, 0] - origin, cross(xyz))
+
+
 def repair_mesh(points, triangles, fill):
     import trimesh
 
     # Merge exact positions only. A tolerance could close designed clearances.
-    unique, inv = np.unique(points, axis=0, return_inverse=True)
-    faces = inv.reshape(-1)[triangles]
-    a, b, c = unique[faces].transpose(1, 0, 2)
-    keep = np.any(np.cross(b-a, c-a) != 0, axis=1)
-    faces = faces[keep]
-    if not len(faces):
-        raise ValueError("No nondegenerate triangles remain")
-    _, ids = np.unique(np.sort(faces, axis=1), axis=0, return_index=True)
-    mesh = trimesh.Trimesh(unique, faces[np.sort(ids)], process=False)
+    unique, faces = _weld_positions(points, triangles)
+    mesh = trimesh.Trimesh(unique, _clean_faces(unique, faces), process=False)
+    del unique, faces
     mesh.remove_unreferenced_vertices()
     trimesh.repair.fix_winding(mesh)
     before = len(mesh.faces)
@@ -65,11 +124,8 @@ def repair_mesh(points, triangles, fill):
     if np.any(labels != labels[0]):
         raise ValueError("Repair one connected shell at a time to preserve internal cavities. "
                          "Shells touching only at a vertex are separate.")
-    # Each dot product is six times a signed tetrahedron volume. A common
-    # origin near the shell keeps large translations out of the sum.
-    origin = measurement_origin(*mesh.bounds)
-    offsets = mesh.triangles[:, 0] - origin
-    if math.fsum(np.einsum("ij,ij->i", offsets, mesh.triangles_cross)) < 0:
+    # Each dot product is six times a signed tetrahedron volume.
+    if math.fsum(_volume_terms(mesh)) < 0:
         mesh.invert()
     return np.asarray(mesh.vertices), np.asarray(mesh.faces), len(mesh.faces)-before
 
@@ -119,9 +175,6 @@ def rasterize(screen, colors, mins, ranges, depth, pixels):
         winners = zbuf[ids] == z
         dest, first = np.unique(ids[winners], return_index=True)
         rgb[dest] = colors[face[winners][first]]
-
-
-_FACE_BATCH = 8192
 
 
 def _view_normals(xyz, triangles):

@@ -285,6 +285,40 @@ class InspectionEdgesTest(unittest.TestCase):
         np.testing.assert_array_equal(faces, original)
 
 
+class MeshRepairTest(unittest.TestCase):
+    def test_repair_welds_signed_zero_but_preserves_one_step_gap(self):
+        points = np.array([[1., 0, 0], [np.nextafter(1., 2.), 0, 0],
+                           [1., 1, 0], [1., 0, 1]])
+        faces = np.array([[2, 1, 0], [0, 1, 3], [0, 3, 2], [1, 2, 3]])
+        # Split every corner and insert a reversed and a cyclic duplicate.
+        copies = np.vstack((faces[:2], faces[0, ::-1], faces[2:], [2, 3, 1]))
+        corners = points[copies].reshape(-1, 3)
+        corners[::2] = np.where(corners[::2] == 0, -0., corners[::2])
+        triangles = np.arange(len(corners)).reshape(-1, 3)
+        corners.flags.writeable = triangles.flags.writeable = False
+        vertices, repaired, patches = mesh_ops.repair_mesh(corners, triangles, False)
+        self.assertEqual(patches, 0)
+        np.testing.assert_array_equal(vertices, points[[0, 3, 2, 1]])
+        # The first copy of vertex zero has negative Y and Z zeros.
+        self.assertTrue(np.signbit(vertices[0, 1:]).all())
+        np.testing.assert_array_equal(vertices[repaired], points[faces])
+
+    def test_repair_filters_degenerate_faces_across_batches(self):
+        # Only the first vertex is unused initially. The midpoint also
+        # becomes unused once the collinear faces are removed.
+        points = np.array([[99., 0, 0], [0, 0, 0], [1, 0, 0],
+                           [0, 1, 0], [0, 0, 1], [.5, 0, 0]])
+        faces = np.array([[1, 3, 2], [1, 2, 4], [1, 4, 3], [2, 3, 4]])
+        triangles = np.tile(faces[0], (65539, 1))
+        triangles[32767:32769] = [[1, 5, 2], [2, 2, 4]]
+        triangles[-4:] = [faces[1], faces[2], [1, 5, 2], faces[3]]
+        vertices, repaired, patches = mesh_ops.repair_mesh(points, triangles, False)
+        self.assertEqual((len(vertices), patches), (4, 0))
+        np.testing.assert_array_equal(vertices[repaired], points[faces])
+        with self.assertRaisesRegex(ValueError, "No nondegenerate triangles"):
+            mesh_ops.repair_mesh(points, triangles[32767:32769], True)
+
+
 class InspectionGeometryTest(unittest.TestCase):
     def test_section_area_limit_applies_to_each_hole(self):
         outer = np.array([[0,0], [1024,0], [1024,1024], [0,1024]], dtype=float)
@@ -598,7 +632,10 @@ class InspectionCacheTest(unittest.TestCase):
                     # An unused point at zero must not influence orientation.
                     data = mcp.encode_mesh("obj", np.vstack((points, np.zeros(3))), shell)
                     self.file.write_bytes(data)
-                    result = mcp.sculta_repair(self.file.name, fill_small_holes=fill)
+                    # At positive X only the last face contributes volume.
+                    # Exercise orientation with that face in a partial batch.
+                    with patch.object(mesh_ops, "_FACE_BATCH", 3):
+                        result = mcp.sculta_repair(self.file.name, fill_small_holes=fill)
                     self.assertEqual(self.file.read_bytes(), data)
                     self.assertEqual(result.added_patch_triangles, int(fill))
                     saved = Path(result.path).name
