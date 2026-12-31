@@ -26,6 +26,7 @@ from itertools import product
 from functools import lru_cache
 import math
 import os
+import re
 import struct
 import sys
 import subprocess
@@ -42,6 +43,7 @@ if os.name == "nt" and CLI.with_suffix(".exe").is_file():
     CLI = CLI.with_suffix(".exe")
 OUTPUT = ROOT / "build" / "models"
 MAX_MESH_COORD = 1e15
+_OBJ_VERTEX_LIMIT = 500000
 server = FastMCP("Sculta", instructions="Z-up meshes. All distances are in the same user-selected unit. Return the saved path to the user.")
 Size = Annotated[float, Field(gt=1e-9, le=1e12, allow_inf_nan=False)]
 Radius = Annotated[float, Field(ge=0, le=1e12, allow_inf_nan=False)]
@@ -355,41 +357,71 @@ def stl_vertex_map(xyz):
     return keep, indices
 
 
-def obj_lines(stream):
-    """Also split CR-only OBJ records without allocating a list of all lines."""
-    for line in stream:
-        start = 0
-        end = line.find(b"\r")
-        while end >= 0 and end + 1 < len(line) and line[end+1] != 10:
-            yield line[start:end]
-            start = end + 1
-            end = line.find(b"\r", start)
-        yield line[start:]
+def _obj_chunks(stream):
+    """Yield complete records, carrying only the unfinished line across reads."""
+    pending = BytesIO()
+    while chunk := stream.read(32768):
+        # A CRLF pair split across reads produces a harmless empty line.
+        if b"\r" in chunk:
+            chunk = chunk.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
+        end = chunk.rfind(b"\n") + 1
+        if end:
+            pending.write(chunk[:end])
+            yield pending.getvalue()
+            pending = BytesIO()
+        pending.write(chunk[end:])
+    if pending.tell():
+        yield pending.getvalue()
 
 
-def read_obj(stream, limit):
-    coords, indices, quads = array("d"), array("q"), array("q")
-    for index, line in enumerate(obj_lines(stream)):
+# Only batch complete runs of simple records. Bound both numeric widths
+# and the number of rows the regex engine needs to keep at once.
+def _obj_run(name, row):
+    return rb"^(?P<%s>(?:%s\n){8,256})" % (name, row)
+
+
+# Six decimal digits cover all valid indices without overflowing np.fromstring.
+_OBJ_RUN = re.compile(b"|".join((
+    _obj_run(b"vertices", b"v" + rb" [-+.0-9eE]{1,64}"*3),
+    _obj_run(b"triangles", b"f" + rb" [0-9]{1,6}"*3),
+    _obj_run(b"quads", b"f" + rb" [0-9]{1,6}"*4),
+)), re.MULTILINE)
+
+
+def _obj_blocks(stream):
+    for index, block in enumerate(_obj_chunks(stream)):
         if index == 0:
-            line = line.removeprefix(b"\xef\xbb\xbf")
-        fields = line.split(b"#",1)[0].split(None, 5)
+            block = block.removeprefix(b"\xef\xbb\xbf")
+        start = 0
+        for run in _OBJ_RUN.finditer(block):
+            if start < run.start():
+                yield None, block[start:run.start()]
+            yield run.lastgroup, run[0]
+            start = run.end()
+        if start < len(block):
+            yield None, block[start:]
+
+
+def _obj_records(block, coords, indices, quads, limit):
+    for line in BytesIO(block):
+        fields = line.partition(b"#")[0].split(None, 5)
         if not fields:
             continue
-        tag, *values = fields
-        if tag == b"v":
-            if len(values) != 3 or len(coords) >= 3*500000:
-                raise ValueError("Expected XYZ coordinates and at most 500000 vertices")
-            point = tuple(map(float,values))
-            if not all(math.isfinite(x) and abs(x) <= MAX_MESH_COORD for x in point):
+        if fields[0] == b"v":
+            if len(fields) != 4 or len(coords) >= 3*_OBJ_VERTEX_LIMIT:
+                raise ValueError(f"Expected XYZ coordinates and at most {_OBJ_VERTEX_LIMIT} vertices")
+            x, y, z = float(fields[1]), float(fields[2]), float(fields[3])
+            if not (abs(x) <= MAX_MESH_COORD and abs(y) <= MAX_MESH_COORD
+                    and abs(z) <= MAX_MESH_COORD):
                 raise ValueError("Invalid or excessive OBJ coordinates")
-            coords.extend(point)
-        elif tag == b"f":
-            if len(values) not in (3,4):
+            coords.extend((x, y, z))
+        elif fields[0] == b"f":
+            if len(fields) not in (4, 5):
                 raise ValueError("Expected triangles or convex quads")
-            if len(indices)//3 + len(values)-2 > limit:
+            if len(indices)//3 + len(fields)-3 > limit:
                 raise ValueError(f"Expected at most {limit} triangles")
             n = len(coords)//3
-            ids = [int(x.split(b"/",1)[0]) for x in values]
+            ids = [int(field.partition(b"/")[0]) for field in fields[1:]]
             face = [i-1 if i>0 else n+i for i in ids]
             if min(face)<0 or max(face)>=n:
                 raise ValueError("Invalid OBJ vertex index")
@@ -397,6 +429,37 @@ def read_obj(stream, limit):
             if len(face)==4:
                 quads.append(len(indices)//3-1)
                 indices.extend((face[0],face[2],face[3]))
+
+
+def read_obj(stream, limit):
+    coords, indices, quads = array("d"), array("q"), array("q")
+    for kind, block in _obj_blocks(stream):
+        if kind == "vertices":
+            # Match scalar float() rounding, including subnormals and signed zero.
+            try:
+                values = np.fromiter(map(float, block.replace(b"v ", b"").split()), np.float64)
+            except ValueError:
+                pass  # Let the line reader identify the first invalid record.
+            else:
+                if (len(coords) + len(values) <= 3*_OBJ_VERTEX_LIMIT
+                        and np.max(np.abs(values)) <= MAX_MESH_COORD):
+                    coords.frombytes(values.tobytes())
+                    continue
+        elif kind is not None:
+            width = 4 if kind == "quads" else 3
+            ids = np.fromstring(block.replace(b"f ", b""), dtype=np.int64, sep=" ")
+            ids = ids.reshape(-1, width)
+            start = len(indices)//3
+            end = start + len(ids)*(width-2)
+            if end <= limit and ids.min() >= 1 and ids.max() <= len(coords)//3:
+                ids -= 1
+                if width == 4:
+                    quads.frombytes(np.arange(start, end, 2, dtype=np.int64).tobytes())
+                    ids = np.take(ids, (0, 1, 2, 0, 2, 3), axis=1)
+                indices.frombytes(ids.tobytes())
+                continue
+        # Handle mixed syntax and report errors in record order.
+        _obj_records(block, coords, indices, quads, limit)
     if not indices:
         raise ValueError("Empty OBJ")
     vertices = np.frombuffer(coords,dtype=np.float64).reshape(-1,3)

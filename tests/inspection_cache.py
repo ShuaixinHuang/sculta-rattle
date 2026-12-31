@@ -25,6 +25,70 @@ def triangle(width):
     return f"v 0 0 0\nv {width} 0 0\nv 0 1 0\nf 1 2 3\n".encode()
 
 
+class OBJImportTest(unittest.TestCase):
+    def test_mixed_batches_preserve_indices_and_float_bits(self):
+        # Group, comment, slash and relative-index records can interrupt a
+        # run. Resolve negative indices before reading the next vertices.
+        square = b"v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\n"
+        sample = b"v -0.0 5e-324 1.0000000000000002\n"
+        raw = (b"\xef\xbb\xbf" + square*3 + b"f 1 2 3\n"*17 +
+               b"g wall\nf -4/1 -3/2 -2/3 -1/4 # relative\n" + sample*2051 +
+               b"f 000001 000002 000003 000004\n"*513 +
+               b"v +3.0\t-2 0 # extra\nf -1 2 1\n" + b"f 1 3 4\n"*11 + b"f 4 3 2")
+        expected = np.array([[0.,0.,0.], [1.,0.,0.], [1.,1.,0.], [0.,1.,0.]]*3 +
+                            [[-0., 5e-324, np.nextafter(1., 2.)]]*2051 + [[3.,-2.,0.]])
+        faces = ([[0,1,2]]*17 + [[8,9,10], [8,10,11]] + [[0,1,2], [0,2,3]]*513 +
+                 [[len(expected)-1,1,0]] + [[0,2,3]]*11 + [[3,2,1]])
+        for ending in (b"\n", b"\r\n", b"\r"):
+            with self.subTest(ending=ending):
+                vertices, triangles = mcp.read_obj(BytesIO(raw.replace(b"\n", ending)), len(faces))
+                self.assertEqual(vertices.tobytes(), expected.tobytes())
+                np.testing.assert_array_equal(triangles, faces)
+                self.assertEqual(triangles.dtype, np.int64)
+                self.assertTrue(vertices.flags.c_contiguous and triangles.flags.c_contiguous)
+
+    def test_records_split_across_short_reads(self):
+        class ShortReads(BytesIO):
+            def read(self, size):
+                return super().read(min(size, 5))
+
+        data = (b"\xef\xbb\xbfv 0 0 0\r\n# ignored f 1 2 3" + b"x"*100 +
+                b"\rv 1 0 0\nv 0 1 0\r\nf 1 2 3")
+        points, triangles = mcp.read_obj(ShortReads(data), 1)
+        np.testing.assert_array_equal(points, [[0,0,0], [1,0,0], [0,1,0]])
+        np.testing.assert_array_equal(triangles, [[0,1,2]])
+
+    def test_batches_do_not_bypass_validation(self):
+        square = b"v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\n"
+        tri = b"f 1 2 3\n"
+        quad = b"f 1 2 3 4\n"
+        cases = [
+            (tri*8 + b"f 1 2 0\n", 9, "vertex index"),
+            (tri*8 + b"f 1 2 5\nv 0 0 1\n", 9, "vertex index"),
+            (tri*8 + b"f 1 2 100000000000000000001\n", 9, "vertex index"),
+            (quad*9 + b"f 1 3 4 2\n" + quad*8, 36, "convex quads"),
+            (tri*9 + quad*8, 24, "at most 24 triangles"),
+            (quad*8 + tri*9, 24, "at most 24 triangles"),
+            (b"v 1e16 0 0\n"*9 + tri, 1, "coordinates"),
+            (b"v 1e999 0 0\n"*9 + tri, 1, "coordinates"),
+            (b"v 1e999 0 0\n"*8 + b"v 1.0.0 0 0\n" + tri, 1, "coordinates"),
+            (b"v 0 0 0\n"*8 + b"v 1.0.0 0 0\n" + tri, 1, "float"),
+            (tri*8 + b"f 1 2\n" + tri*8, 20, "triangles or convex quads"),
+        ]
+        for data, limit, message in cases:
+            with self.subTest(data=data), self.assertRaisesRegex(ValueError, message):
+                mcp.read_obj(BytesIO(square + data), limit)
+
+    def test_vertex_limit_across_batches(self):
+        vertices = b"v 0 0 0\n"*500000
+        face = b"f 499998 499999 500000\n"*8
+        points, triangles = mcp.read_obj(BytesIO(vertices + face), 8)
+        self.assertEqual(len(points), 500000)
+        self.assertEqual(triangles[-1].tolist(), [499997, 499998, 499999])
+        with self.assertRaisesRegex(ValueError, "500000 vertices"):
+            mcp.read_obj(BytesIO(vertices + b"v 1 2 3\n" + face), 8)
+
+
 class OBJExportTest(unittest.TestCase):
     def test_strided_arrays_across_batch_boundaries(self):
         points = (np.arange(1031*4).reshape(-1, 4) / 7)[:, :3]
