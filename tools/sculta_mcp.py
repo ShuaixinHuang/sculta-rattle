@@ -77,8 +77,25 @@ def stl_points(vertices):
     return points
 
 
-def binary_stl(vertices, faces, count, *, checked=False):
-    points = np.asarray(vertices, dtype=np.float64) if checked else stl_points(vertices)
+class _STLOrientationError(ValueError):
+    """Float32 rounding turned a triangle normal by at least 90 degrees."""
+
+
+def _stl_normal_error(points):
+    """Upper bound on the change of an unnormalized face normal."""
+    # Each coordinate moves by at most u*m, including subnormals. A rounded
+    # edge thus has length <= 2*sqrt(3)*m and changes by <= 2*sqrt(3)*u*m.
+    # Expanding the cross product bounds its change by (24*u + 12*u²)*m².
+    u = 2.0**-24
+    m = max(-float(points.min()), float(points.max()), float(np.finfo(np.float32).tiny))
+    return 32*u*m*m
+
+
+def binary_stl(vertices, faces, count, *, rounded=None):
+    """Encode the validated float32 positions, keeping the original face directions."""
+    original = np.asarray(vertices, dtype=np.float64)
+    points = stl_points(original) if rounded is None else rounded
+    normal_error = 0. if np.array_equal(original, points) else _stl_normal_error(points)
     if not isinstance(faces, np.ndarray) or faces.ndim != 2 or faces.shape[1] != 3:
         # CLI primitives can mix triangles and quads. Keep their fan order.
         faces = np.fromiter(((f[0], f[i], f[i+1]) for f in faces
@@ -97,8 +114,19 @@ def binary_stl(vertices, faces, count, *, checked=False):
         a, b, c = corners.transpose(1, 0, 2)
         normals = np.cross(b-a, c-a)
         lengths = np.linalg.norm(normals, axis=1)
-        if np.any(lengths == 0):
+        shortest = lengths.min()
+        if shortest == 0:
             raise ValueError("Degenerate triangle at STL precision. Use OBJ.")
+        if shortest <= normal_error:
+            # A corner can cross the opposite edge without merging vertices
+            # or changing volume. A normal longer than the error bound
+            # cannot turn 90 degrees, so only recheck the remaining faces.
+            check = lengths <= normal_error
+            u, v, w = original[faces[batch][check]].transpose(1, 0, 2)
+            before = np.cross(v-u, w-u)
+            if np.any(np.einsum("ij,ij->i", before, normals[check]) <= 0):
+                raise _STLOrientationError("Triangle loses its orientation at STL precision. "
+                                           "Move closer to the origin or use OBJ.")
         records["normal"][batch] = normals / lengths[:, None]
         records["corners"][batch] = corners
     return data
@@ -126,8 +154,9 @@ def generate(shape, fmt, *args):
     vertices, faces, raw = geometry(shape,*args)
     data = raw
     if fmt == "stl":
-        vertices = stl_points(vertices)
-        data = binary_stl(vertices,faces,sum(len(f)-2 for f in faces),checked=True)
+        rounded = stl_points(vertices)
+        data = binary_stl(vertices, faces, sum(len(f)-2 for f in faces), rounded=rounded)
+        vertices = rounded
     return save(shape,fmt,vertices,faces,data)
 
 
@@ -156,10 +185,10 @@ def save(shape,fmt,vertices,faces,data):
                 faces=len(faces), triangles=triangles, bytes=len(data))
 
 
-def encode_mesh(fmt, points, triangles):
-    """Encode a validated triangle mesh, already rounded for STL output."""
+def encode_mesh(fmt, points, triangles, *, rounded=None):
+    """Encode original mesh coordinates, reusing any validated STL rounding."""
     if fmt == "stl":
-        return binary_stl(points, triangles, len(triangles), checked=True)
+        return binary_stl(points, triangles, len(triangles), rounded=rounded)
     stream = BytesIO()
     write_obj_mesh(stream, points, triangles)
     return stream.getvalue()
@@ -950,16 +979,17 @@ def sculta_compose(steps: Annotated[list[Part], Field(min_length=1,max_length=64
                 and math.isclose(result.surface_area(), before_area, rel_tol=1e-12)):
             raise ValueError("Feature had no effect. Check the surface position and direction")
     mesh = result.to_mesh64()
-    vertices = mesh.vert_properties[:, :3]
+    original = mesh.vert_properties[:, :3]
     faces = np.asarray(mesh.tri_verts, dtype=np.int64)
     if format == "stl":
         # Report the geometry written to disk, including float32 rounding.
-        vertices = stl_points(vertices)
+        vertices = stl_points(original)
         _, volume = validate_mesh_with_volume(vertices, faces)
     else:
         # A nonzero total volume does not rule out collapsed world-space faces.
+        vertices = original
         check_triangle_areas(vertices, faces)
-    data = encode_mesh(format, vertices, faces)
+    data = encode_mesh(format, original, faces, rounded=vertices)
     saved = save("assembly",format,vertices,faces,data)
     return PartResult(**saved.model_dump(), volume=volume)
 
@@ -1095,10 +1125,9 @@ def validate_mesh_with_volume(points, triangles):
 
 
 def save_processed(name, fmt, p, f, original_count, patches=0, source=None, limit=None):
-    if fmt == "stl":
-        # Validate the coordinates actually represented by binary STL.
-        p = stl_points(p)
-    solid, volume = validate_mesh_with_volume(p, f)
+    # Validate the coordinates actually represented by binary STL.
+    points = stl_points(p) if fmt == "stl" else p
+    solid, volume = validate_mesh_with_volume(points, f)
     change = None
     if source is not None:
         original, source_volume = source
@@ -1107,10 +1136,10 @@ def save_processed(name, fmt, p, f, original_count, patches=0, source=None, limi
         change = abs(volume/source_volume-1)
         if change > limit:
             raise ValueError(f"Volume change {change:.3%} exceeds {limit:.3%}. Increase target_triangles.")
-    data = encode_mesh(fmt, p, f)
+    data = encode_mesh(fmt, p, f, rounded=points)
     if fmt == "obj" and len(data) > 16*1024**2:
         raise ValueError("Output exceeds the inspection limit. Choose STL or reduce triangle count.")
-    result = save(name, fmt, p, f, data)
+    result = save(name, fmt, points, f, data)
     return ProcessResult(**result.model_dump(), original_triangles=original_count,
                          added_patch_triangles=patches, volume=volume,
                          relative_volume_change=change)
@@ -1247,8 +1276,9 @@ def encode_plate(solid):
     """Use the same float32-representable geometry in both exchange files."""
     volume = check_solid(solid)
     mesh = solid.to_mesh64()
+    original = mesh.vert_properties[:, :3]
     try:
-        points = stl_points(mesh.vert_properties[:, :3])
+        points = stl_points(original)
     except ValueError as exc:
         raise ValueError("Plate vertices merge at STL/3MF precision. "
                          "Set include_models=false to export drawings without meshes.") from exc
@@ -1256,8 +1286,12 @@ def encode_plate(solid):
     _, written_volume = validate_mesh_with_volume(points, faces)
     if not math.isclose(written_volume, volume, rel_tol=1e-5):
         raise ValueError("Plate volume changed at STL precision")
-    return {"stl":encode_mesh("stl", points, faces),
-            "3mf":three_mf.package(points, faces)}, written_volume
+    try:
+        stl = encode_mesh("stl", original, faces, rounded=points)
+    except _STLOrientationError as exc:
+        raise ValueError("Plate triangle loses its orientation at STL/3MF precision. "
+                         "Set include_models=false to export drawings without meshes.") from exc
+    return {"stl":stl, "3mf":three_mf.package(points, faces)}, written_volume
 
 
 planetary_motion.register(server, write_output)

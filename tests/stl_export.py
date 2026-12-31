@@ -68,7 +68,7 @@ class STLExportTest(unittest.TestCase):
         count = 32769
         faces = np.tile([0, 1, 2], (count, 1))
         faces[-1] = [2, 1, 0]
-        data = mcp.encode_mesh("stl", mcp.stl_points(points), faces)
+        data = mcp.encode_mesh("stl", points, faces, rounded=mcp.stl_points(points))
         expected = bytes(80) + struct.pack("<I", count) + record(a, b, c)*(count-1) + record(c, b, a)
         self.assertEqual(data, expected)
         vertices, triangles = mcp.read_stl(data, count)
@@ -94,6 +94,33 @@ class STLExportTest(unittest.TestCase):
         points = [(0, 0, 0), (1, 1, 0), (2, 2.00000001, 0)]
         with self.assertRaisesRegex(ValueError, "Degenerate"):
             mcp.binary_stl(points, [[0, 1, 2]], 1)
+
+    def test_flip_without_merged_or_collinear_vertices(self):
+        # At Y=1e7 the float32 grid is one unit wide. The third corner
+        # moves across the first edge, changing the signed double area
+        # from +0.4 to -2. Reversing the input winding must also fail.
+        local = np.array([[0, 0, 0], [4, 2.6, 0], [2, 1.4, 0]])
+        # Subnormals have constant spacing even close to the origin.
+        for points in (local + [0, 1e7, 0], local * 2.**-149):
+            for face in ([0, 1, 2], [2, 1, 0]):
+                with self.assertRaisesRegex(ValueError, "orientation"):
+                    mcp.binary_stl(points, [face], 1)
+        self.assertEqual(len(mcp.binary_stl(local, [[0, 1, 2]], 1)), 134)
+
+    def test_flip_in_last_triangle_of_a_quad_fan(self):
+        points = [(0, 1e7, 0), (4, 1e7, 0), (4, 1e7+2.6, 0), (2, 1e7+1.4, 0)]
+        with self.assertRaisesRegex(ValueError, "STL precision"):
+            mcp.binary_stl(points, [[0, 1, 2, 3]], 2)
+
+    def test_perpendicular_normal_in_a_mixed_final_batch(self):
+        # The first faces are too large to flip. Only the last one needs
+        # checking. Its original horizontal normal becomes vertical.
+        points = np.array([[0, 0, 0], [1e6, 0, 0], [0, 1e6, 0],
+                           [0, 1e7, 1e7], [4, 1e7+.75, 1e7], [2, 1e7+.375, 1e7+.25]])
+        faces = np.tile([0, 1, 2], (16386, 1))
+        faces[-1] = [3, 4, 5]
+        with self.assertRaisesRegex(ValueError, "orientation"):
+            mcp.encode_mesh("stl", points, faces, rounded=mcp.stl_points(points))
 
 
 if __name__ == "__main__":
