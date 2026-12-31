@@ -709,6 +709,10 @@ WebM recording runs in real time in browsers with WebGL 2, canvas capture and We
 
 Open `index.html` from the extracted ZIP and choose **Open OBJ / STL / PLY / OFF / GLB / glTF**. Drag to orbit, pinch to zoom, and use two fingers or Shift-drag to pan. Choose a standard view, save a transparent PNG or choose OBJ, binary STL, ASCII or binary PLY, OFF, GLB or glTF from the export menu. All six formats support import and export in this viewer.
 
+自动取景会将远离原点的模型居中，导出坐标不受取景影响。查看器用 float32 保存顶点。如果相邻顶点在导入时舍入到同一位置，请先在源文件中将模型移近原点。
+
+The viewer centers distant models without shifting exported coordinates. It stores positions as float32. If nearby vertices round to the same position on import, move the model closer to the origin in the source file.
+
 - **GLB / glTF 2.0** 仅导入静态三角网格，支持节点变换和镜像。外部 BIN 请先打包为 GLB。大文件建议使用 GLB。导出仅保留几何，坐标数值不变，glTF 查看器按米解释。
 - Use self-contained GLB or glTF with base64 buffers, float32 POSITION and optional unsigned indices. The default scene is flattened in world coordinates. No external loading, compression, sparse accessors, skins, morphs or animation. Materials and textures are discarded. These imports read the whole file in memory. GLB avoids base64 overhead. Exports preserve numeric coordinates without converting units or axes (glTF uses meters and Y up).
 - PLY 1.0 accepts ASCII, little-endian binary and big-endian binary with vertex records followed by faces. Scalar vertex fields may appear in any order. Faces need a single vertex index list. OFF accepts plain text XYZ vertices and count-prefixed faces. Use one record per line and convex faces. Point clouds are unsupported. PLY headers are limited to 1 MiB. Choose **PLY 二进制** for little-endian float32 vertices and int32 triangle indices or **PLY ASCII** for readable text. Both use independent vertices per triangle. 大模型可选二进制 PLY，导入自动识别字节序，导出采用小端格式。颜色和法线不会保留。

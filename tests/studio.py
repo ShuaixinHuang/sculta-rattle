@@ -13,6 +13,40 @@ from playwright.sync_api import sync_playwright
 sys.stdout.reconfigure(errors="backslashreplace")
 ROOT = Path(__file__).resolve().parents[1]
 
+
+def check_distant_fit(page, upload, convert):
+    # Each endpoint is exact in float32, but all three midpoints round to
+    # one of the ends. Cover both rounding directions and negative positions.
+    a = 2**24
+    vertices = [(x, y, z) for x in (a, a+2) for y in (-a-2, -a) for z in (a+2, a+4)]
+    cube = ''.join(f'v {x} {y} {z}\n' for x, y, z in vertices)
+    cube += 'f 1 2 4 3\nf 5 7 8 6\nf 1 5 6 2\nf 3 4 8 7\nf 1 3 7 5\nf 2 6 8 4\n'
+    upload('distant.obj', cube.encode(), 'distant.obj · 12 三角面')
+    for view in ('top', 'right', 'front', 'iso'):
+        w, h, left, right, bottom, top = page.evaluate("""view => {
+            fit(view);
+            return new Promise(resolve => requestAnimationFrame(() => {
+                const w = canvas.width, h = canvas.height, pixels = new Uint8Array(w*h*4);
+                gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+                let left = w, right = -1, bottom = h, top = -1;
+                for(let y = 0; y < h; y++) for(let x = 0; x < w; x++) {
+                    if(!pixels[4*(y*w+x)+3]) continue;
+                    left = Math.min(left,x); right = Math.max(right,x);
+                    bottom = Math.min(bottom,y); top = Math.max(top,y);
+                }
+                resolve([w,h,left,right,bottom,top]);
+            }));
+        }""", view)
+        bounds = (view, w, h, left, right, bottom, top)
+        assert 0 < left < right < w-1 and 0 < bottom < top < h-1, bounds
+        assert abs(left+right+1-w) <= 1 and abs(bottom+top+1-h) <= 1, bounds
+    # View centering must never move vertices in the exported file.
+    stl = convert('stl')
+    assert struct.unpack_from('<I', stl, 80) == (12,)
+    triangles = struct.iter_unpack('<12fH', stl[84:])
+    assert {face[i:i+3] for face in triangles for i in (3,6,9)} == set(vertices)
+
+
 with TemporaryDirectory() as tmp, sync_playwright() as pw:
     source = Path(sys.argv[1]) if len(sys.argv)>1 else ROOT / 'build/Sculta-Studio.zip'
     if source.is_dir():
@@ -250,6 +284,7 @@ with TemporaryDirectory() as tmp, sync_playwright() as pw:
         upload('range.ply', big[:-1]+bytes([4]), 'PLY 面索引超出范围')
         upload('bad.obj', b'v 0 0 0\nf 1 2 3', '索引')
         upload('bad.stl', bytes(80), '不完整')
+        check_distant_fit(page, upload, convert)
         tri = struct.pack('<12fH', 0,0,1, 0,0,0, 1,0,0, 0,1,0, 0)
         large_mesh = bytes(80)+struct.pack('<I', 33000)+tri*33000
         upload('mesh.stl', large_mesh, '33,000 三角面')

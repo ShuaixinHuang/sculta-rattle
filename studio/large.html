@@ -412,10 +412,11 @@ function init(){
   }
   shader(gl.VERTEX_SHADER,`#version 300 es
     layout(location=0) in vec3 pos;
-    uniform vec2 pan; uniform vec3 center; uniform vec3 scale; uniform vec4 rotation;
+    uniform vec2 pan; uniform vec3 center; uniform vec3 centerOffset;
+    uniform vec3 scale; uniform vec4 rotation;
     out vec3 p;
     void main(){
-      vec3 v=(pos-center)*scale.z;
+      vec3 v=(pos-center)*scale.z-centerOffset;
       float t=dot(v.xy,rotation.yx);
       p=vec3(v.x*rotation.x-v.y*rotation.y,v.z*rotation.z+t*rotation.w,t*rotation.z-v.z*rotation.w);
       gl_Position=vec4(p.xy*scale.xy+pan,p.z,1.);
@@ -447,6 +448,7 @@ function draw(){
     const u=name=>gl.getUniformLocation(program,name);
     gl.uniform2f(u('pan'),panX,panY);
     gl.uniform3fv(u('center'),scene.center);
+    gl.uniform3fv(u('centerOffset'),scene.centerOffset);
     gl.uniform3f(u('scale'),zoom*Math.min(1,h/w),zoom*Math.min(1,w/h),scene.factor);
     gl.uniform4f(u('rotation'),Math.cos(yaw),Math.sin(yaw),Math.cos(pitch),Math.sin(pitch));
     for(const [buf,count] of parts){
@@ -516,7 +518,11 @@ function openMesh(file){
         incoming=[];
         stop();
         const span=m.hi.map((x,i)=>x-m.lo[i]);
-        scene={center:m.lo.map((x,i)=>x+span[i]/2),factor:1.83/(Math.hypot(...span)||1)};
+        const center=m.lo.map((x,i)=>x+span[i]/2), factor=1.83/(Math.hypot(...span)||1);
+        // The midpoint of two float32 positions can round to either endpoint
+        // in a WebGL uniform. Apply the missing fraction in scaled model space.
+        const centerOffset=center.map(x=>(x-Math.fround(x))*factor);
+        scene={center,factor,centerOffset};
         baseName=file.name.replace(/\.[^.]+$/,'')||'model';
         $('png').disabled=$('export').disabled=false;
         fit();director.ready();say(file.name+' · '+m.triangles.toLocaleString('en-US')+' 三角面 · '+span.map(n=>+n.toPrecision(5)).join(' × '));
