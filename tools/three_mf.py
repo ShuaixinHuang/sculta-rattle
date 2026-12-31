@@ -1,12 +1,14 @@
 """Single-solid 3MF Core interchange for Sculta MCP."""
 # SPDX-License-Identifier: GPL-3.0-or-later
+from array import array
 from io import BytesIO
 from string import ascii_lowercase, ascii_uppercase
 from time import localtime
+from xml.etree.ElementTree import TreeBuilder
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 import numpy as np
-from defusedxml.ElementTree import fromstring
+from defusedxml.ElementTree import XMLParser, parse
 
 CORE = "http://schemas.microsoft.com/3dmanufacturing/core/2015/02"
 REL = "http://schemas.openxmlformats.org/package/2006/relationships"
@@ -69,7 +71,44 @@ def package(points, faces):
     return data.getvalue()
 
 
-def read_part(archive, name, limit):
+class _ModelBuilder:
+    """Keep the model structure through the mesh tables, but stream their rows."""
+
+    _mesh = [f"{{{CORE}}}{tag}" for tag in ("model", "resources", "object", "mesh")]
+    _vertex = _mesh + [f"{{{CORE}}}vertices", f"{{{CORE}}}vertex"]
+    _triangle = _mesh + [f"{{{CORE}}}triangles", f"{{{CORE}}}triangle"]
+
+    def __init__(self):
+        self.tree = TreeBuilder()
+        self.path = []
+        self.coords = array("d")
+        self.indices = array("q")
+
+    def start(self, tag, attrs):
+        self.path.append(tag)
+        # Match direct Core children only. Extension data may contain the
+        # same tag names, including nested Core elements.
+        if self.path == self._vertex:
+            if len(self.coords) // 3 >= 3*FACES:
+                raise ValueError("Too many 3MF vertices")
+            self.coords.extend((float(attrs["x"]), float(attrs["y"]), float(attrs["z"])))
+        elif self.path == self._triangle:
+            if len(self.indices) // 3 >= FACES:
+                raise ValueError("Too many 3MF triangles")
+            self.indices.extend((int(attrs["v1"]), int(attrs["v2"]), int(attrs["v3"])))
+        elif len(self.path) < len(self._vertex):
+            self.tree.start(tag, attrs)
+
+    def end(self, tag):
+        if len(self.path) < len(self._vertex):
+            self.tree.end(tag)
+        self.path.pop()
+
+    def close(self):
+        return self.tree.close()
+
+
+def read_part(archive, name, limit, target=None):
     # OPC part names ignore ASCII case. getinfo() hides duplicate ZIP entries.
     key = name.translate(_ASCII_LOWER)
     info = None
@@ -83,7 +122,9 @@ def read_part(archive, name, limit):
         raise ValueError(f"Missing 3MF part: {name!r}")
     if info.file_size > limit:
         raise ValueError("3MF part too large")
-    return fromstring(archive.read(info), forbid_dtd=True)
+    with archive.open(info) as stream:
+        parser = XMLParser(target=target, forbid_dtd=True)
+        return parse(stream, parser=parser).getroot()
 
 
 def unpack(path):
@@ -92,7 +133,8 @@ def unpack(path):
         links = [r for r in rels.findall(f"{{{REL}}}Relationship") if r.get("Type") == MODEL]
         if len(links) != 1 or links[0].get("TargetMode", "Internal") != "Internal":
             raise ValueError("Expected one internal 3MF model")
-        root = read_part(archive, links[0].attrib["Target"].lstrip("/"), LIMIT)
+        model = _ModelBuilder()
+        root = read_part(archive, links[0].attrib["Target"].lstrip("/"), LIMIT, model)
     ns = {"": CORE}
     if root.tag != f"{{{CORE}}}model" or root.get("requiredextensions"):
         raise ValueError("Expected a 3MF Core model without required extensions")
@@ -111,12 +153,11 @@ def unpack(path):
     triangle_tables = meshes[0].findall("triangles", ns)
     if len(vertex_tables) != 1 or len(triangle_tables) != 1:
         raise ValueError("Expected one vertex table and one triangle table")
-    vertices = vertex_tables[0].findall("vertex", ns)
-    triangles = triangle_tables[0].findall("triangle", ns)
-    if not 0 < len(vertices) <= 3*FACES or not 0 < len(triangles) <= FACES:
-        raise ValueError("Expected a mesh with at most 100000 triangles")
-    p = np.array([[float(v.attrib[k]) for k in ("x","y","z")] for v in vertices])
-    f = np.array([[int(t.attrib[k]) for k in ("v1","v2","v3")] for t in triangles], dtype=np.int64)
+    if not model.coords or not model.indices:
+        raise ValueError("Expected a non-empty 3MF mesh")
+    p = np.frombuffer(model.coords, dtype=np.float64).reshape(-1, 3)
+    f = np.frombuffer(model.indices, dtype=np.int64).reshape(-1, 3)
+    del model  # The views own the buffers until compaction or transformation.
     if f.min() < 0 or f.max() >= len(p):
         raise ValueError("Invalid 3MF vertex index")
     p, f = _compact(p, f)
@@ -130,4 +171,6 @@ def unpack(path):
         p = p @ m[:3] + m[3]
         if np.linalg.det(m[:3]) < 0:
             f = f[:, [0,2,1]]
-    return p*UNITS[unit], f, unit
+    if unit != "millimeter":
+        p *= UNITS[unit]
+    return p, f, unit

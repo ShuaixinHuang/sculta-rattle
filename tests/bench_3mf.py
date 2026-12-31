@@ -1,4 +1,4 @@
-"""Measure 3MF packaging near the 100,000-triangle limit."""
+"""Measure 3MF export and import near the 100,000-triangle limit."""
 # SPDX-License-Identifier: GPL-3.0-or-later
 import argparse
 from io import BytesIO
@@ -21,14 +21,31 @@ def contents(data):
         return [(info.filename, archive.read(info)) for info in archive.infolist()]
 
 
-def traced_export(package, points, faces):
+def measure(label, versions, run, verify):
+    samples = [(path, module, []) for path, module in versions]
+    for path, module, _ in samples:
+        verify(path, run(module))  # Warm up each version.
+
+    # Alternate order to reduce bias from changes in system load.
+    for i in range(5):
+        for path, module, times in (samples if i % 2 == 0 else samples[::-1]):
+            start = perf_counter()
+            result = run(module)
+            times.append((perf_counter() - start) * 1000)
+            verify(path, result)
+            del result
+
     # Keep allocation tracking outside the timed runs.
-    tracemalloc.start()
-    try:
-        data = package(points, faces)
-        return data, tracemalloc.get_traced_memory()[1]
-    finally:
-        tracemalloc.stop()
+    for path, module, times in samples:
+        tracemalloc.start()
+        try:
+            result = run(module)
+            peak = tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+        verify(path, result)
+        print(f"{path}: {label} median {median(times):.2f} ms, "
+              f"peak traced allocations {peak/2**20:.2f} MiB")
 
 
 def benchmark(baseline):
@@ -36,31 +53,28 @@ def benchmark(baseline):
     points = mesh.vert_properties[:, :3]
     faces = np.asarray(mesh.tri_verts, dtype=np.int64)
     paths = [baseline, CURRENT] if baseline else [CURRENT]
-    versions = [(path, runpy.run_path(str(path))["package"], []) for path in paths]
-    expected = None
-    for path, package, _ in versions:
-        parts = contents(package(points, faces))  # Warm up each version.
-        if expected is None:
-            expected = parts
-        elif parts != expected:
+    versions = [(path, runpy.run_path(str(path))) for path in paths]
+    data = versions[-1][1]["package"](points, faces)
+    expected = contents(data)
+    print(f"{len(faces):,} triangles, {len(data):,} bytes")
+
+    def verify_export(path, result):
+        if contents(result) != expected:
             raise ValueError(f"3MF parts differ for {path}")
 
-    # Alternate order to reduce bias from changes in system load.
-    for i in range(5):
-        for path, package, times in (versions if i % 2 == 0 else versions[::-1]):
-            start = perf_counter()
-            data = package(points, faces)
-            times.append((perf_counter() - start) * 1000)
-            if contents(data) != expected:
-                raise ValueError(f"3MF parts changed between runs for {path}")
-    for path, package, times in versions:
-        data, peak = traced_export(package, points, faces)
-        if contents(data) != expected:
-            raise ValueError(f"Traced 3MF differs from timed output for {path}")
-        print(f"{path}: {len(faces):,} triangles, {len(data):,} bytes, "
-              f"median {median(times):.2f} ms, peak traced allocations {peak/2**20:.2f} MiB")
+    def verify_import(path, result):
+        vertices, triangles, unit = result
+        if unit != "millimeter":
+            raise ValueError(f"3MF unit changed for {path}")
+        for actual, original in ((vertices, points), (triangles, faces)):
+            if (actual.shape != original.shape or actual.dtype != original.dtype
+                    or actual.tobytes() != original.tobytes()):
+                raise ValueError(f"3MF mesh differs for {path}")
+
+    measure("export", versions, lambda m: m["package"](points, faces), verify_export)
+    measure("import", versions, lambda m: m["unpack"](BytesIO(data)), verify_import)
     if baseline:
-        print("All 3MF part names and contents match byte for byte")
+        print("All 3MF parts and imported arrays match byte for byte")
 
 
 if __name__ == "__main__":

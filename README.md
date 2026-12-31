@@ -552,11 +552,11 @@ Run `python3 tests/bench_obj.py` with the MCP dependencies installed. Each fixtu
 
 With the MCP dependencies installed, run `python3 tests/bench_stl.py` to time binary STL export (including float32 precision checks) and import (including vertex welding) on a 125,000-triangle grid. Each timing is the median of five runs after one warm-up, excluding module loading and disk I/O. The script measures peak traced allocations during import separately with `tracemalloc`. Add `--baseline /path/to/previous/tools/sculta_mcp.py` to compare the STL bytes and the decoded vertex and triangle arrays with a previous checkout.
 
-**3MF 导出基准 · 3MF export benchmark**
+**3MF 读写基准 · 3MF import and export benchmark**
 
-安装 MCP 依赖后，运行 `python3 tests/bench_3mf.py` 测量 98,568 个三角面的球体打包为 3MF 时的耗时和峰值分配。加上 `--baseline /path/to/previous/tools/three_mf.py` 可对比旧版，并逐字节核对包内各文件的内容。计时包含 XML 编码和 ZIP 压缩，不含网格生成、读回校验和写盘。
+安装 MCP 依赖后，运行 `python3 tests/bench_3mf.py`，分别测量 98,568 个三角面的球体导出和导入 3MF 的耗时及峰值分配。加上 `--baseline /path/to/previous/tools/three_mf.py` 可对比旧版，两版读取同一个压缩包。脚本核对单位、包内文件名，逐字节比较解压后的内容、读回的顶点和三角形索引。计时不含网格生成、结果校验和磁盘读写。
 
-Run `python3 tests/bench_3mf.py` with the MCP dependencies installed to measure XML encoding and ZIP compression for a 98,568-triangle sphere. The script reports the median of five runs after warm-up and measures peak allocations separately with `tracemalloc`. Add `--baseline /path/to/previous/tools/three_mf.py` to compare versions and verify identical names and uncompressed bytes for every archive entry.
+Run `python3 tests/bench_3mf.py` with the MCP dependencies installed to measure 3MF export and import for a 98,568-triangle sphere. Each direction reports the median of five runs after warm-up and measures peak allocations separately with `tracemalloc`. Add `--baseline /path/to/previous/tools/three_mf.py` to compare versions. Both read the same archive. The script checks part names and units and compares uncompressed contents, vertices and triangle indices byte for byte. Timings exclude mesh generation, validation and disk I/O.
 
 #### 组合建模与编辑 · AI solid editing
 
