@@ -549,9 +549,9 @@ Repeat inspections · Each call validates the file and hashes the bytes it reads
 
 **网格修复基准 · Mesh repair benchmark**
 
-安装 MCP 依赖后，运行 `python3 tests/bench_repair.py` 测量共享顶点、每个三角面独立使用顶点和大量顶点未被引用时的修复开销。每组输入共 10 万个三角面，包含重复面和退化面。加上 `--baseline /path/to/previous/tools/mesh_ops.py` 可对比两版，并逐字节核对修复后的顶点和三角形索引。
+安装 MCP 依赖后，运行 `python3 tests/bench_repair.py` 测量网格修复开销。每组输入共 10 万个三角面，包含重复面和退化面。脚本分别测试共享顶点、各面独立使用顶点和大量顶点未被引用的情况，还会在共享顶点的球体上翻转一个面或三分之一的面，测量朝向修复耗时。加上 `--baseline /path/to/previous/tools/mesh_ops.py` 可对比两版，并逐字节核对修复后的顶点和三角形索引。
 
-With the MCP dependencies installed, run `python3 tests/bench_repair.py` to measure repair of the same 100,000 triangles with shared vertices, split corners and unused vertices. The script reports the median of five warm runs without file I/O and measures peak allocations separately with `tracemalloc`. Add `--baseline /path/to/previous/tools/mesh_ops.py` to compare versions. Each result must match the clean sphere's sorted vertices and remapped faces byte for byte.
+With the MCP dependencies installed, run `python3 tests/bench_repair.py` to measure repair of the same 100,000 triangles with shared vertices, split corners and unused vertices. Two additional cases reverse one face or a third of the sphere's faces to exercise winding repair. The script reports the median of five warm runs without file I/O and measures peak allocations separately with `tracemalloc`. Add `--baseline /path/to/previous/tools/mesh_ops.py` to compare versions. Each result must match the clean sphere's sorted vertices and remapped faces byte for byte.
 
 **OBJ 读写基准 · OBJ import and export benchmarks**
 

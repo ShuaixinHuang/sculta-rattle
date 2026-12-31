@@ -286,6 +286,41 @@ class InspectionEdgesTest(unittest.TestCase):
 
 
 class MeshRepairTest(unittest.TestCase):
+    def test_repair_reorients_closed_shell_in_face_order(self):
+        mesh = mcp.md.Manifold.sphere(1, 64).to_mesh64()
+        points = mesh.vert_properties[:, :3] + [1e12, -1e12, 0]
+        faces = np.array(mesh.tri_verts[::-1], dtype=np.int64)
+        faces[1::3] = faces[1::3, [2, 0, 1]]
+        for stride, fill in product((len(faces), 3), (False, True)):
+            with self.subTest(stride=stride, fill=fill):
+                # Include the first face so its winding cannot be assumed correct.
+                mixed = faces.copy()
+                mixed[::stride] = faces[::stride, ::-1]
+                mixed.flags.writeable = False
+                vertices, repaired, patches = mesh_ops.repair_mesh(points, mixed, fill)
+                self.assertEqual(patches, 0)
+                np.testing.assert_array_equal(vertices[repaired], points[faces])
+
+    def test_repair_rejects_contradictory_winding_cycle(self):
+        # Six-vertex triangulation of the projective plane. Every edge has
+        # two incident faces, but no assignment can orient all of them.
+        t = np.arange(6, dtype=float)
+        points = np.column_stack((t, t**2, t**3))
+        faces = np.array([[0,1,2], [0,2,3], [0,3,4], [0,4,5], [0,5,1],
+                          [1,2,4], [2,3,5], [3,4,1], [4,5,2], [5,1,3]])
+        self.assertEqual(mcp.edge_counts(faces, len(points))[:2], (0, 0))
+        for fill in (False, True):
+            with self.assertRaisesRegex(ValueError, "Open or nonmanifold"):
+                mesh_ops.repair_mesh(points, faces, fill)
+
+    def test_repair_keeps_mixed_winding_shells_separate(self):
+        # Two tetrahedra touch only at vertex zero. Both need winding fixes.
+        points = np.vstack((np.zeros(3), np.eye(3), -np.eye(3)))
+        faces = np.array([[0,1,2], [0,1,3], [0,3,2], [1,2,3]])
+        both = np.vstack((faces, np.where(faces, faces+3, 0)))
+        with self.assertRaisesRegex(ValueError, "one connected shell"):
+            mesh_ops.repair_mesh(points, both, False)
+
     def test_repair_welds_signed_zero_but_preserves_one_step_gap(self):
         points = np.array([[1., 0, 0], [np.nextafter(1., 2.), 0, 0],
                            [1., 1, 0], [1., 0, 1]])

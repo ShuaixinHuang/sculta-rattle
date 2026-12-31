@@ -90,6 +90,37 @@ def _clean_faces(points, faces):
     return faces if starts.all() else faces[np.sort(order[starts])]
 
 
+def _fix_closed_winding(mesh):
+    """Orient neighboring faces together, leaving the global sign to the volume check."""
+    from trimesh.graph import connected_component_labels
+    from trimesh.grouping import group_rows
+
+    # A closed mesh has two occurrences of each edge. If their starting
+    # vertices match, exactly one of the incident faces must be reversed.
+    pairs = group_rows(mesh.edges_sorted, require_count=2)
+    starts = mesh.edges[:, 0]
+    same = starts[pairs[:, 0]] == starts[pairs[:, 1]]
+
+    # Represent face i by two nodes, 2*i unchanged and 2*i+1 reversed.
+    # Join compatible choices across each edge, then their complements.
+    links = np.empty((2*len(pairs), 2), dtype=np.int64)
+    links[::2] = 2 * mesh.edges_face[pairs]
+    links[::2, 1] += same
+    links[1::2] = links[::2] ^ 1
+    del pairs, same  # Release edge groups before building the sparse graph.
+    labels = connected_component_labels(links, node_count=2*len(mesh.faces)).reshape(-1, 2)
+    if np.any(labels[:, 0] == labels[:, 1]):
+        # A contradictory cycle makes the shell non-orientable. Leave it
+        # inconsistent so the caller rejects it in the usual winding check.
+        return
+
+    # Each shell has two complementary components. Choose one consistently.
+    flip = labels[:, 0] > labels[:, 1]
+    faces = np.asarray(mesh.faces).copy()
+    faces[flip] = faces[flip, ::-1]
+    mesh.faces = faces
+
+
 def _volume_terms(mesh):
     from trimesh.triangles import cross
 
@@ -110,9 +141,13 @@ def repair_mesh(points, triangles, fill):
     mesh = trimesh.Trimesh(unique, _clean_faces(unique, faces), process=False)
     del unique, faces
     mesh.remove_unreferenced_vertices()
-    trimesh.repair.fix_winding(mesh)
     before = len(mesh.faces)
-    if fill and not mesh.is_watertight:
+    if mesh.is_watertight:
+        if not mesh.is_winding_consistent:
+            _fix_closed_winding(mesh)
+    elif fill:
+        # Preserve the boundary traversal and triangulation used for holes.
+        trimesh.repair.fix_winding(mesh)
         trimesh.repair.fill_holes(mesh)
         trimesh.repair.fix_winding(mesh)
     if not mesh.is_watertight or not mesh.is_winding_consistent:
