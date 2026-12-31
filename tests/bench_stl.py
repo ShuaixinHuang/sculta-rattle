@@ -25,10 +25,11 @@ def worker(baseline, output):
     count = len(faces)
 
     def encode():
-        rounded = mcp["stl_points"](points)
         if "encode_mesh" in mcp:
-            return mcp["encode_mesh"]("stl", rounded, faces)
+            # Include orientation checks against the original coordinates.
+            return mcp["binary_stl"](points, faces, count)
         # The previous export path converted both arrays to Python lists.
+        rounded = mcp["stl_points"](points)
         return mcp["binary_stl"](rounded.tolist(), faces.tolist(), count, checked=True)
 
     expected = encode()  # warm up before timing

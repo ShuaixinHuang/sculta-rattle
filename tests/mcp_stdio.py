@@ -299,6 +299,25 @@ async def exercise(folder):
         assert rejected.isError and "OBJ" in str(rejected.content)
         assert set(folder.iterdir()) == before
         assert (await compose(distant))["dimensions_xyz"] == [1,1,1]
+        # Float32 can move a subdivision point outside the tetrahedron's
+        # base without changing the total volume or edge incidence.
+        subdivided = folder / "subdivided.obj"
+        subdivided.write_text("v 0 10000000 0\nv 4 10000002.6 0\nv 0 10000004 0\n"
+                              "v 0 10000000 4\nv 2 10000001.4 0\n"
+                              "f 1 5 2\nf 2 5 3\nf 3 5 1\nf 1 2 4\nf 2 3 4\nf 3 1 4\n")
+        mesh_step = dict(op="base", shape="model", filename=subdivided.name)
+        model = (await invoke("3mf", filename=subdivided.name)).structuredContent
+        for tool, params in (("compose", dict(steps=[mesh_step])),
+                             ("3mf", dict(filename=Path(model["path"]).name))):
+            before = set(folder.iterdir())
+            rejected = await client.call_tool("sculta_"+tool, dict(params, format="stl"))
+            assert rejected.isError and "STL precision" in str(rejected.content), rejected.content
+            assert set(folder.iterdir()) == before
+            saved = (await invoke(tool, **params, format="obj")).structuredContent
+            report = await inspect(Path(saved["path"]).name)
+            assert report["solid_check_passed"] and math.isclose(report["volume"], 32/3)
+        near = await compose([dict(mesh_step, translate=[0, -1e7, 0])], "stl")
+        assert math.isclose(near["volume"], 32/3)
         bad = folder / "nonfinite.obj"
         bad.write_text("v nan 0 0"+chr(10)+prefix+"f 1 2 3")
         assert (await client.call_tool("sculta_inspect",dict(filename=bad.name))).isError
@@ -1008,6 +1027,16 @@ async def exercise(folder):
         rejected = await client.call_tool("sculta_plate_drawing", tiny_bore)
         assert rejected.isError and "vertices merge" in str(rejected.content)
         assert set(folder.iterdir()) == before
+        # A wider blind bore can keep every vertex and its nominal span
+        # while triangles on its floor flip in the shared STL/3MF mesh.
+        blind = dict(x=9998, y=5, diameter=.07, depth=1)
+        args = dict(long_plate, holes=[blind], include_models=True)
+        rejected = await client.call_tool("sculta_plate_drawing", args)
+        assert rejected.isError and "orientation" in str(rejected.content), rejected.content
+        assert "include_models=false" in str(rejected.content) and set(folder.iterdir()) == before
+        near = (await invoke("plate_drawing", **dict(args, holes=[dict(blind, x=1)]))).structuredContent
+        assert {"stl", "3mf"} <= set(near["paths"])
+        before = set(folder.iterdir())
         for bad in [dict(x=80,y=24,diameter=2), dict(x=38,y=24,diameter=8),
                     dict(x=20,y=20,diameter=8,depth=20),
                     dict(x=20,y=20,diameter=8,recess="counterbore",outer=6,recess_depth=3)]:

@@ -247,9 +247,9 @@ Use up to 12 features and three decimal places in mm. Blind holes have flat bott
 
 Use `paths.stl` and `paths.3mf` for the same closed mesh in mm. Circular sections use 128 segments. Compare `mesh_volume_mm3` with the ideal `net_volume_mm3` to see the tessellation difference. Pockets default to square corners. The drawing tolerance does not resize the mesh.
 
-两种网格共用 STL 的单精度坐标。若舍入导致顶点重合，或使槽宽、槽高、圆角半径、孔径、沉孔外径或切削深度在图纸的 0.001 毫米精度下发生变化，工具会在写入文件前停止。圆角型腔和腰形槽的半径沿 X、Y 两个方向分别检查两端。只需图纸和尺寸表时，可设 `"include_models":false`。
+两种网格共用 STL 的单精度坐标。若舍入导致顶点重合、三角形退化或法向偏转至少 90°，工具会在写入文件前停止。槽宽、槽高、圆角半径、孔径、沉孔外径和切削深度也必须保持图纸的 0.001 毫米精度。圆角型腔和腰形槽的半径沿 X、Y 两个方向分别检查两端。只需图纸和尺寸表时，可设 `"include_models":false`。
 
-Both meshes use the same float32 coordinates. Export stops before writing files if rounding merges vertices or changes a pocket width, height or corner radius, bore or recess diameter, or cut depth at the drawing's 0.001 mm resolution. For rounded pockets and slots, the radius is checked at both ends along X and Y. Set `"include_models":false` for the PDF, DXF and CSV alone.
+Both meshes use the same float32 coordinates. Export stops before writing files if rounding merges vertices, collapses a triangle or turns a face normal by 90° or more. Pocket widths, heights and corner radii, bore and recess diameters and cut depths must also match the drawing at 0.001 mm resolution. For rounded pockets and slots, the radius is checked at both ends along X and Y. Set `"include_models":false` for the PDF, DXF and CSV alone.
 
 带螺纹标注的图纸需要显式设置 `"nominal_thread_preview":true` 才能导出模型。预览用公称直径光孔表示螺纹，不能据此确定攻丝底孔。Thread previews use smooth nominal bores, carry `nominal-preview` in the model filenames and leave analytic net volume unset. They omit thread geometry and tap drill sizing.
 
@@ -585,9 +585,9 @@ Call `sculta_compose` with these arguments. Sculta generates the primitives and 
 ]}
 ```
 
-Use a dedicated output directory containing only models the client may read. Replace flange.stl with the actual basename. Inputs must be closed, consistently outward, non-self-intersecting solids (OBJ triangles/convex quads or binary STL, ≤16 MiB). No repair or self-intersection check. Each operand is scaled, rotated in degrees around XYZ, translated, then optionally repeated around world Z. Copies form a union before the step. Up to 64 steps, 128 instances and 500,000 triangles per operand/result. Output is a new mesh without materials or feature history. Volume is in cubic model units before STL float32 conversion. MCP rejects STL exports if rounding merges vertices or collapses a triangle. Move the model closer to the origin or export OBJ.
+Use a dedicated output directory containing only models the client may read. Replace flange.stl with the actual basename. Inputs must be closed, consistently outward, non-self-intersecting solids (OBJ triangles/convex quads or binary STL, ≤16 MiB). No repair or self-intersection check. Each operand is scaled, rotated in degrees around XYZ, translated, then optionally repeated around world Z. Copies form a union before the step. Up to 64 steps, 128 instances and 500,000 triangles per operand/result. Output is a new mesh without materials or feature history. The reported volume uses the saved coordinates, including float32 rounding for STL. MCP rejects STL exports if rounding merges vertices, collapses a triangle or turns a face normal by 90° or more. Move the model closer to the origin or export OBJ.
 
-如果单精度舍入导致顶点重合或三角形退化，MCP 会拒绝导出 STL。请将模型移近原点，或使用 OBJ 保留坐标精度。
+STL 体积按单精度舍入后的坐标计算。如果舍入导致顶点重合、三角形退化或法向偏转至少 90°，MCP 会拒绝导出 STL。请将模型移近原点，或使用 OBJ 保留坐标精度。
 
 #### 雕刻与机械加工 · Engraving and machining
 
