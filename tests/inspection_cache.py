@@ -12,6 +12,7 @@ from unittest.mock import patch
 from zipfile import ZIP_DEFLATED, ZipFile
 
 import numpy as np
+from defusedxml.common import DTDForbidden
 from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
@@ -85,6 +86,49 @@ class ThreeMFExportTest(unittest.TestCase):
         with patch.object(three_mf, "LIMIT", size - 1):
             with self.assertRaisesRegex(ValueError, "Reduce mesh size"):
                 three_mf.package(points, faces)
+
+
+class ThreeMFImportTest(unittest.TestCase):
+    vertices = ('<vertex x="-0" y="3.5" z="0"/><vertex x="1" y="0" z="0"/>'
+                '<vertex x="0" y="1" z="1e-9"/>')
+    triangle = '<triangle v1="2" v2="0" v3="1"/>'
+
+    def read_mesh(self, vertices, triangles, prefix=""):
+        data = BytesIO()
+        with ZipFile(data, "w", ZIP_DEFLATED) as archive:
+            archive.writestr("_rels/.rels", f'<Relationships xmlns="{three_mf.REL}">'
+                             f'<Relationship Target="/part.model" Id="r" Type="{three_mf.MODEL}"/>'
+                             '</Relationships>')
+            archive.writestr("part.model", f'{prefix}<model xmlns="{three_mf.CORE}" xmlns:e="urn:extra">'
+                             '<resources><object id="5"><mesh>'
+                             f'<vertices>{vertices}</vertices><triangles>{triangles}</triangles>'
+                             '</mesh></object></resources><build><item objectid="5"/></build></model>')
+        return three_mf.unpack(data)
+
+    def test_only_direct_core_rows_are_counted(self):
+        # Ignore both extension tags and Core rows nested in extension data.
+        vertices = '<e:vertex/><e:extra><vertex/></e:extra>' + self.vertices
+        triangles = self.triangle + '<e:triangle/><e:extra><triangle/></e:extra>'
+        with patch.object(three_mf, "FACES", 1):
+            points, faces, unit = self.read_mesh(vertices, triangles)
+        self.assertEqual(unit, "millimeter")
+        self.assertTrue(np.signbit(points[0, 0]))
+        np.testing.assert_array_equal(points, [[0, 3.5, 0], [1, 0, 0], [0, 1, 1e-9]])
+        np.testing.assert_array_equal(faces, [[2, 0, 1]])
+
+    def test_check_limits_before_converting_an_extra_row(self):
+        with patch.object(three_mf, "FACES", 1):
+            with self.assertRaisesRegex(ValueError, "Too many 3MF vertices"):
+                self.read_mesh(self.vertices + '<vertex/>', self.triangle)
+            with self.assertRaisesRegex(ValueError, "Too many 3MF triangles"):
+                self.read_mesh(self.vertices, self.triangle + '<triangle/>')
+        for vertices, triangles in (("", self.triangle), (self.vertices, "")):
+            with self.assertRaisesRegex(ValueError, "non-empty"):
+                self.read_mesh(vertices, triangles)
+
+    def test_model_dtd_is_forbidden(self):
+        with self.assertRaises(DTDForbidden):
+            self.read_mesh(self.vertices, self.triangle, "<!DOCTYPE model>")
 
 
 class InspectionEdgesTest(unittest.TestCase):
