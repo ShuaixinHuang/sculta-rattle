@@ -66,6 +66,10 @@ def benchmark(baseline):
     expected = vertices, inverse.reshape(-1)[faces].astype(np.int64)
     dirty = np.vstack((faces, faces[:716, ::-1], faces[:716, [0, 0, 2]]))
     measure("indexed", versions, points, dirty, expected)
+    for label, stride in (("one reversed face", len(faces)), ("one third reversed", 3)):
+        mixed = dirty.copy()
+        mixed[:len(faces):stride] = faces[::stride, ::-1]
+        measure(label, versions, points, mixed, expected)
     measure("split corners", versions, points[dirty].reshape(-1, 3),
             np.arange(dirty.size, dtype=np.int64).reshape(-1, 3), expected)
     sparse = np.zeros((500000, 3))
