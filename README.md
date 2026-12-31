@@ -272,6 +272,10 @@ The drawing and CSV label a circular pocket as `POCKET`. When reading the STEP g
 
 Install the optional STEP requirements above and restart MCP. `include_step` returns `paths.step` independently of STL and 3MF. CadQuery builds the solid from dimensions and reopens it to verify validity and volume. Threaded holes still require explicit nominal previews. STEP export applies to plate drawings only.
 
+使用 `sculta_step_plan` 或 `sculta_step_plate` 时，请只导出板件这一个实体。若文件中还有其他实体或独立的壳、面、曲线、点，工具会在生成图纸或清单前停止。可在 CAD 软件中单独选中板件，关闭辅助几何的导出后重试。
+
+For `sculta_step_plan` and `sculta_step_plate`, export the plate as a single solid. Extra solids or standalone shells, faces, curves or points stop the import before any drawing or inventory is written. Select just the plate in your CAD tool and exclude construction geometry when exporting.
+
 ##### 六面特征清单 · STEP face inventory
 
 将单个轴对齐的矩形板件放入 MCP 输出目录，调用 `sculta_step_plan`，参数为 `{"filename":"plate.step"}`。按几何上所需的最少进刀方向分组，通孔只列一次。每行包含所在面、世界坐标系下的面原点、局部 U/V 轴及中心坐标，深度向内量。设置 `export_csv=false` 只返回数据。最多支持 12 个独立特征，遇到相交或无法还原的切除体会拒绝整份清单。装夹、刀具可达性和工序顺序需另行审核。

@@ -394,6 +394,27 @@ def build_plate(cq, width, depth, thickness, features):
     return part
 
 
+def _read_step_solid(cq, path):
+    """Accept one solid, including a solid nested inside assembly groups."""
+    # A solids() selection silently discards separate surfaces and curves.
+    # Descend through groups only, stopping at each solid's own boundary.
+    pending = list(cq.importers.importStep(str(path)).vals())
+    part = None
+    while pending:
+        shape = pending.pop()
+        kind = shape.ShapeType()
+        if kind in ("Compound", "CompSolid"):
+            pending.extend(shape)
+        elif kind == "Solid" and part is None:
+            part = shape
+        else:
+            raise ValueError(f"Expected one valid STEP solid. Found a separate {kind.lower()}. "
+                             "Export the plate solid alone.")
+    if part is None or not part.isValid():
+        raise ValueError("Expected one valid STEP solid")
+    return part
+
+
 def step_bytes(width, depth, thickness, features):
     """Build analytic surfaces directly from dimensions and verify the STEP round trip."""
     from tempfile import TemporaryDirectory
@@ -403,9 +424,8 @@ def step_bytes(width, depth, thickness, features):
     with TemporaryDirectory() as folder:
         path = Path(folder)/"plate.step"
         cq.exporters.export(part, str(path))
-        solids = cq.importers.importStep(str(path)).solids().vals()
-        if (len(solids) != 1 or not solids[0].isValid() or
-                not math.isclose(solids[0].Volume(), expected, rel_tol=1e-7, abs_tol=1e-8)):
+        reopened = _read_step_solid(cq, path)
+        if not math.isclose(reopened.Volume(), expected, rel_tol=1e-7, abs_tol=1e-8):
             raise ValueError("STEP round-trip solid or volume check failed")
         return path.read_bytes()
 
@@ -447,11 +467,7 @@ def classify(cut, thickness):
 
 def split_plate(path):
     cq = cad_kernel()
-    source = cq.importers.importStep(str(path))
-    solids = source.solids().vals()
-    if len(solids) != 1 or not solids[0].isValid():
-        raise ValueError("Expected one valid STEP solid")
-    part = solids[0]
+    part = _read_step_solid(cq, path)
     box = part.BoundingBox()
     origin = [box.xmin,box.ymin,box.zmin]
     dims = [metric(n) for n in (box.xlen,box.ylen,box.zlen)]
@@ -599,6 +615,7 @@ def register(server, write_output, encode_plate, output_dir):
     @server.tool()
     def sculta_step_plate(filename: str, draw: bool = True) -> dict[str, object]:
         """Recognize one axis-aligned rectangular STEP plate with top (+Z) cuts.
+        Supply a single solid without standalone surfaces, curves or points.
         Return local millimeter dimensions and reusable sculta_plate_drawing inputs.
         Set draw=false for analysis only. No thread or tolerance inference."""
         path = step_input(filename)
@@ -623,6 +640,7 @@ def register(server, write_output, encode_plate, output_dir):
     @server.tool()
     def sculta_step_plan(filename: str, export_csv: bool = True) -> dict[str,object]:
         """Group independent STEP plate features by the fewest geometric entry faces.
+        Supply a single solid without standalone surfaces, curves or points.
         U/V are measured from the listed world-space surface corner. Depth points inward."""
         result = face_plan(step_input(filename))
         rows = result["operations"]
