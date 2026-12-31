@@ -6,7 +6,7 @@ import base64
 import json
 from mcp.types import CallToolResult, TextContent, ImageContent
 from mesh_ops import arrays, measurement_origin, render_views, repair_mesh, simplify_mesh, write_obj_mesh
-from section_export import section_bytes
+from section_export import section_bytes, slice_mesh
 from assembly_motion import sweep
 from assembly import Axis, Instance, place, check_pairs, layout, export_geometry, bill
 import mechanical
@@ -1089,12 +1089,10 @@ def sculta_section(filename: str, axis: Literal["x", "y", "z"] = "z",
     solid = validate_mesh(points, faces)
     if not lo[2] < offset < hi[2]:
         raise ValueError(f"Choose an offset strictly between {lo[2]} and {hi[2]}")
-    section = solid.slice(offset - origin[2])
-    area = section.area()
-    loops = [np.asarray(loop, dtype=np.float64) for loop in section.to_polygons()]
+    loops, origins, area = slice_mesh(solid, offset - origin[2], points[:, 2], faces)
     if not loops or not math.isfinite(area) or area <= 0:
         raise ValueError("Plane misses the solid. Choose a different offset.")
-    dims, perimeter, data = section_bytes(loops, format, origin[:2])
+    dims, perimeter, data = section_bytes(loops, format, np.asarray(origins) + origin[:2])
     path = write_output("section-"+axis, format, data)
     return SectionResult(path=path, format=format, axis=axis, offset=offset,
                          plane_axes="".join("xyz"[i] for i in order[:2]),

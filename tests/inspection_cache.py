@@ -331,6 +331,72 @@ class InspectionCacheTest(unittest.TestCase):
             mcp.sculta_compose([base])
         self.assertEqual(set(self.folder.iterdir()), before)
 
+    def test_section_distant_solids_and_enclosed_void(self):
+        from xml.etree import ElementTree
+        import ezdxf
+
+        cube = mcp.md.Manifold.cube((2, 2, 2), center=True).to_mesh64()
+        xyz = cube.vert_properties[:, :3]
+        faces = np.asarray(cube.tri_verts, dtype=np.int64)
+        # A hollow 4x4 section and a separate 2x2 square. The inner shell
+        # can be returned separately by the kernel at these coordinates.
+        d = 1e12
+        for axis, direction, fmt in (("z", 0, "svg"), ("x", 1, "dxf"), ("y", 0, "svg")):
+            with self.subTest(axis=axis, fmt=fmt):
+                shift = np.zeros(3)
+                shift[direction] = d
+                local = np.vstack((2*xyz - shift, xyz - shift, xyz + shift))
+                points = np.roll(local, "zxy".index(axis), axis=1)
+                triangles = np.vstack((faces, faces[:, ::-1] + 8, faces + 16))
+                self.file.write_bytes(mcp.encode_mesh("obj", points, triangles))
+                result = mcp.sculta_section(self.file.name, axis=axis, format=fmt)
+                self.assertEqual((result.area, result.perimeter, result.contours), (16, 32, 3))
+                expected = [4., 4.]
+                expected[direction] = 2*d + 3
+                self.assertEqual(result.dimensions_uv, expected)
+                if fmt == "svg":
+                    path = ElementTree.parse(result.path).getroot()[0].attrib["d"]
+                    loops = [np.fromstring(s.strip("M "), sep=" ").reshape(-1, 2)
+                             for s in path.split("Z") if s.strip()]
+                else:
+                    lines = ezdxf.readfile(result.path).modelspace().query("POLYLINE")
+                    loops = [np.array([(p.x, p.y) for p in line.points()]) for line in lines]
+                self.assertCountEqual([(p[:, direction].min(), p[:, direction].max()) for p in loops],
+                                      [(-d-2, -d+2), (-d-1, -d+1), (d-1, d+1)])
+
+    def test_section_rechecks_gaps_after_separating_a_long_bar(self):
+        unit = mcp.md.Manifold.cube((1, 1, 1), center=True).to_mesh64()
+        xyz = unit.vert_properties[:, :3]
+        faces = np.asarray(unit.tri_verts, dtype=np.int64)
+        d = 1e12
+        # The bar bridges the entire X gap between the cubes, but is
+        # separate along Y. Its own very narrow section must survive too.
+        length = 2*d + 4
+        points = np.vstack((8*xyz + [d, 0, 0], 2*xyz - [d, 0, 0],
+                            xyz*[length, 1, 2] + [0, 500, 0]))
+        triangles = np.vstack((faces, faces + 8, faces + 16))
+        self.file.write_bytes(mcp.encode_mesh("obj", points, triangles))
+        result = mcp.sculta_section(self.file.name)
+        self.assertEqual(result.contours, 3)
+        self.assertEqual(result.area, length + 68)
+        self.assertEqual(result.perimeter, 2*(length+1) + 40)
+        # The larger cube extends two units beyond the bar on the right.
+        self.assertEqual(result.dimensions_uv, [2*d+6, 504.5])
+
+    def test_section_rejects_partial_drawing_when_a_distant_loop_collapses(self):
+        # The cube is easy to draw, but half-way up the tetrahedron its
+        # section corners fall between adjacent world coordinates.
+        cube = mcp.md.Manifold.cube((20, 20, 2), center=True).to_mesh64()
+        tetra = np.vstack((np.zeros(3), np.eye(3))) * .125 + [-1e15, -1e15, 0]
+        points = np.vstack((tetra, cube.vert_properties[:, :3]))
+        faces = np.vstack(([[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]],
+                           np.asarray(cube.tri_verts, dtype=np.int64) + 4))
+        self.file.write_bytes(mcp.encode_mesh("obj", points, faces))
+        for fmt in ("svg", "dxf"):
+            with self.assertRaisesRegex(ValueError, "coordinate precision"):
+                mcp.sculta_section(self.file.name, offset=.0625, format=fmt)
+            self.assertEqual(list(self.folder.iterdir()), [self.file])
+
     def test_section_rejects_contours_distorted_by_export(self):
         # The tetrahedra are representable, but some slice vertices lie
         # between world coordinates spaced 0.125 units apart.
