@@ -1,4 +1,4 @@
-"""Time binary STL export and import separately for 125,000 triangles."""
+"""Time binary STL export, its vertex precision check and import on a grid."""
 # SPDX-License-Identifier: GPL-3.0-or-later
 import argparse
 from pathlib import Path
@@ -14,14 +14,24 @@ import tracemalloc
 SERVER = Path(__file__).resolve().parents[1] / "tools" / "sculta_mcp.py"
 
 
-def worker(baseline, output):
+def traced(call, *args):
+    # Measure peak allocations separately so tracing doesn't affect timings.
+    tracemalloc.start()
+    try:
+        result = call(*args)
+        return result, tracemalloc.get_traced_memory()[1] / 2**20
+    finally:
+        tracemalloc.stop()
+
+
+def worker(baseline, output, grid_size):
     server = baseline.resolve() if baseline else SERVER
     sys.path.insert(0, str(server.parent))
     mcp = runpy.run_path(str(server))
     import numpy as np
     from preview_bench import grid
 
-    points, faces = grid(250)
+    points, faces = grid(grid_size)
     count = len(faces)
 
     def encode():
@@ -42,15 +52,30 @@ def worker(baseline, output):
         times.append((perf_counter() - start) * 1000)
         if data != expected:
             raise ValueError("STL bytes changed between runs")
-    print(f"{server}: {count} triangles, median of 5 runs, export {median(times):.2f} ms")
+    data, peak = traced(encode)
+    if data != expected:
+        raise ValueError("Traced export changed STL bytes")
+    print(f"{server}: {count} triangles, median of 5 runs, "
+          f"export {median(times):.2f} ms, peak traced allocations {peak:.2f} MiB")
     output.write_bytes(expected)
+    del data
 
-    # Sample peak allocations separately so tracing doesn't affect the timings.
+    # The full export above includes this pass, but the output buffer and
+    # normal calculation can mask changes to its peak allocations.
+    check = mcp["stl_points"]
+    times = []
+    for _ in range(5):
+        start = perf_counter()
+        check(points)
+        times.append((perf_counter() - start) * 1000)
+    rounded, peak = traced(check, points)
+    if rounded.tobytes() != points.astype(np.float32).astype(np.float64).tobytes():
+        raise ValueError("STL precision check changed vertex coordinates")
+    print(f"Vertex check {median(times):.2f} ms, peak traced allocations {peak:.2f} MiB")
+    del rounded
+
     read = mcp["read_stl"]
-    tracemalloc.start()
-    vertices, triangles = read(expected, count)
-    peak = tracemalloc.get_traced_memory()[1]
-    tracemalloc.stop()
+    (vertices, triangles), peak = traced(read, expected, count)
     if not np.array_equal(vertices[triangles], points.astype(np.float32)[faces]):
         raise ValueError("STL import changed triangle coordinates or order")
     times = []
@@ -60,15 +85,15 @@ def worker(baseline, output):
         times.append((perf_counter() - start) * 1000)
         if not np.array_equal(v, vertices) or not np.array_equal(f, triangles):
             raise ValueError("STL import changed between runs")
-    print(f"Import {median(times):.2f} ms, peak traced allocations {peak/2**20:.2f} MiB")
+    print(f"Import {median(times):.2f} ms, peak traced allocations {peak:.2f} MiB")
     with output.with_suffix(".npy").open("wb") as stream:
         np.save(stream, vertices)
         np.save(stream, triangles)
 
 
-def benchmark(folder, baseline):
+def benchmark(folder, baseline, grid_size):
     before, after = folder / "before.stl", folder / "after.stl"
-    command = [sys.executable, __file__, "--worker"]
+    command = [sys.executable, __file__, "--grid-size", str(grid_size), "--worker"]
     if baseline:
         subprocess.run([*command, before, "--baseline", baseline], check=True)
     subprocess.run([*command, after], check=True)
@@ -83,10 +108,13 @@ def benchmark(folder, baseline):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--baseline", type=Path, help="Previous checkout's tools/sculta_mcp.py")
+    parser.add_argument("--grid-size", type=int, default=250, help="Cells per side (1 to 500)")
     parser.add_argument("--worker", type=Path, help=argparse.SUPPRESS)
     args = parser.parse_args()
+    if not 1 <= args.grid_size <= 500:
+        parser.error("Use 1 to 500 cells per side for up to 500,000 triangles")
     if args.worker:
-        worker(args.baseline, args.worker)
+        worker(args.baseline, args.worker, args.grid_size)
     else:
         with TemporaryDirectory() as tmp:
-            benchmark(Path(tmp), args.baseline)
+            benchmark(Path(tmp), args.baseline, args.grid_size)
