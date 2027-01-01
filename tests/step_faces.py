@@ -6,7 +6,7 @@ from pathlib import Path
 import cadquery as cq
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"tools"))
-from plate_drawing import face_plan, recognize
+from plate_drawing import Hole, Pocket, face_plan, recognize, step_bytes, validate
 
 
 def check(path, solid):
@@ -62,3 +62,43 @@ with tempfile.TemporaryDirectory() as directory:
         pass
     else:
         raise AssertionError("Crossing holes accepted")
+
+    # Reopen an exported plate with independent cuts of several kinds.
+    # The first hole and shallow pocket have just 0.001 mm clearance.
+    dims = (160, 100, 40)
+    features = [
+        Hole(x=20, y=20, diameter=20),
+        Hole(x=80, y=20, diameter=6, depth=39.999),
+        Hole(x=110, y=20, diameter=8, recess="counterbore", outer=18, recess_depth=4),
+        Hole(x=140, y=20, diameter=6, depth=14, recess="countersink", outer=12, recess_depth=3),
+        Pocket(x=40.001, y=20, width=20, height=16, radius=3, depth=.001),
+        Pocket(x=30, y=60, width=40, height=12, radius=6, depth=8),
+        Pocket(x=85, y=60, width=12, height=40, radius=6, depth=5),
+        Pocket(x=130, y=60, width=24, height=16, depth=4),
+    ]
+    validate(*dims, features, None)
+    path.write_bytes(step_bytes(*dims, features))
+    sizes, origin, recovered = recognize(path)
+    assert sizes == list(dims) and origin == [0, 0, 0] and recovered == features
+    plan = face_plan(path)
+    rows = plan["operations"]
+    assert plan["faces"] == ["+Z"] and len(rows) == len(features)
+    for row, feature in zip(rows, sorted(features, key=lambda h: (h.y, h.x))):
+        assert (row["kind"], row["u_mm"], row["v_mm"]) == (feature.kind(), feature.x, feature.y)
+        assert row["depth_mm"] == (feature.depth or dims[2])
+        assert row["possible_faces"] == ("+Z -Z" if feature.kind() == "THRU" else "+Z")
+        for key in ("diameter", "outer", "recess_depth", "width", "height", "radius"):
+            assert row[key+"_mm"] == getattr(feature, key, None), (row, key)
+
+    # A displaced counterbore has the same bounds, radii and removed volume
+    # as a concentric one. Only the solid comparison catches the offset.
+    offset = stock.cut(cq.Solid.makeCylinder(4, 40, (40, 30, 0)))
+    offset = offset.cut(cq.Solid.makeCylinder(8, 5, (41, 30, 35)))
+    cq.exporters.export(offset, str(path))
+    for analyze in (face_plan, recognize):
+        try:
+            analyze(path)
+        except ValueError as exc:
+            assert "Unsupported" in str(exc) or "differs from STEP" in str(exc), exc
+        else:
+            raise AssertionError(f"{analyze.__name__} accepted an off-center counterbore")
