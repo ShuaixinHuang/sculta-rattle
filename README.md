@@ -282,6 +282,10 @@ For `sculta_step_plan` and `sculta_step_plate`, export the plate as a single sol
 
 Call `sculta_step_plan` on one axis-aligned rectangular STEP plate in the MCP output directory. The CSV groups features by the fewest geometric entry directions. Through holes appear once with alternative faces listed. U/V offsets use the indicated world-space surface corner. Depth runs inward. Review fixtures, reach and sequencing separately. With STEP dependencies installed, run `python3 tests/step_faces.py`.
 
+STEP 导出会一次切除已通过间距校验的独立孔槽。生成六面清单时，程序直接重建每个候选特征的切除体，分别检查它与原始切除体之间两个方向的实体差集。
+
+Run `python3 tests/bench_step.py` with the STEP dependencies to time export, face inventory and plate recognition on plates with 12 through holes or 12 mixed features. Add `--baseline /path/to/previous/tools/plate_drawing.py` to alternate versions. The benchmark reports medians of five runs after warm-up, compares inventories and dimensions, and checks both solid differences after reopening each export.
+
 ##### STEP 自动出图 · Drawings from STEP
 
 安装上述可选依赖，将可信的单实体底板放入 MCP 输出目录。调用 `sculta_step_plate`，只传文件名。工具从顶面识别通孔、平底盲孔、沉孔、矩形及圆角型腔和腰形槽，并返回 PDF 三视图、DXF 和 CSV。设置 `draw` 为 false 可仅分析。返回的 `parameters` 可以直接传给 `sculta_plate_drawing` 修改再出图。
