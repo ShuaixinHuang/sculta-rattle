@@ -561,6 +561,7 @@ async def exercise(folder):
                 assert cut["contours"] == 8 and len(result["hole_centers"]) == 6
             if tool == "spring":
                 assert math.isclose(check["dimensions_xyz"][2],32)
+        await check_bolt_precision(client, invoke, folder)
         await check_nut_precision(client, invoke, folder)
         await check_flange_precision(client, invoke, folder)
         await check_coupling_precision(client, invoke, folder)
@@ -1339,6 +1340,54 @@ async def check_parametric_precision(client, folder, inspect):
         assert saved["dimensions_xyz"] == model["dimensions_xyz"] == [2, width, 4]
         assert saved["solid_check_passed"] and math.isclose(saved["volume"], 8*width)
         assert math.isclose(model["volume"], saved["volume"])
+
+
+async def check_bolt_precision(client, invoke, folder):
+    import numpy as np
+    import trimesh
+
+    async def check(diameter, length, outer, fmt):
+        result = (await invoke("fastener", kind="bolt", diameter=diameter, length=length,
+                               outer=outer, format=fmt)).structuredContent
+        mesh = trimesh.load_mesh(result["path"], process=fmt == "stl")
+        assert mesh.is_watertight and mesh.is_winding_consistent
+        assert mesh.body_count == 1 and mesh.euler_number == 2 and not result["threaded"]
+        tol = 1e-6 if fmt == "stl" else 1e-12
+        height = .65*diameter
+        np.testing.assert_allclose(mesh.bounds[:, 2], [-length, height], rtol=tol)
+        assert math.isclose(mesh.extents[1], outer, rel_tol=tol)
+        shaft_area = 96 * math.sin(math.tau/96) * diameter**2 / 8
+        expected = math.sqrt(3)*outer**2/2 * height + shaft_area*length
+        assert math.isclose(result["volume"], expected, rel_tol=tol)
+        assert math.isclose(mesh.volume, expected, rel_tol=tol)
+
+        # A closed mesh can still have the shank touching or crossing a flat.
+        # Check every shank vertex against all six edges of the saved underside.
+        xy = mesh.vertices[mesh.vertices[:, 2] == 0, :2]
+        assert len(xy) == 96+6
+        ordered = xy[np.argsort(np.linalg.norm(xy, axis=1))]
+        shaft, corners = ordered[:96], ordered[96:]
+        np.testing.assert_allclose(np.linalg.norm(shaft, axis=1), diameter/2, rtol=tol)
+        np.testing.assert_allclose(np.linalg.norm(corners, axis=1), outer/math.sqrt(3), rtol=tol)
+        corners = corners[np.argsort(np.arctan2(corners[:, 1], corners[:, 0]))]
+        for a, b in zip(corners, np.roll(corners, -1, axis=0)):
+            dx, dy = b-a
+            u, v = (shaft-a).T
+            assert np.all(dx*v > dy*u)
+
+    await check(8, 30, 8+1e-11, "obj")
+    for fmt in ("obj", "stl"):
+        await check(8, 30, 13, fmt)
+        await check(1.8, 6, 1.8000002, fmt)
+        await check(.0002, 1e5, .0002001, fmt)
+    # The old union passed the solid check even when four inclined flats
+    # cut into the shank. A wider head can still lose only the sloping gap.
+    before = set(folder.iterdir())
+    for diameter, outer in [(8, 8+1e-11), (1.8, 1.8+1e-12), (1.8, 1.80000005)]:
+        failed = await client.call_tool("sculta_fastener", dict(
+            kind="bolt", diameter=diameter, length=30, outer=outer, format="stl"))
+        assert failed.isError and "OBJ" in str(failed.content)
+        assert set(folder.iterdir()) == before
 
 
 async def check_nut_precision(client, invoke, folder):

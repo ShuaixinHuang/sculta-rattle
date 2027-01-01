@@ -114,18 +114,18 @@ def coupling(outer, length, bore_a, bore_b):
     return md.Manifold(md.Mesh64(points, faces))
 
 
-def _hex_nut(outer, diameter, length, fmt):
-    """Extrude a hexagon with a concentric polygonal bore."""
+def _hex_fastener(kind, outer, diameter, length, fmt):
+    """Build a nut face or bolt underside between concentric polygons."""
     h = outer/2
     x = h/math.sqrt(3)
     corners = [(2*x, 0), (x, h), (-x, h), (-2*x, 0), (-x, -h), (x, -h)]
     sides = _CYLINDER_SEGMENTS
     angles = np.arange(sides)*math.tau/sides
-    bore = np.column_stack((np.cos(angles), np.sin(angles))) * (diameter/2)
-    xy = np.vstack((bore, corners))
+    ring = np.column_stack((np.cos(angles), np.sin(angles))) * (diameter/2)
+    xy = np.vstack((ring, corners))
 
-    # A Boolean cut can split the nut at all six flats. Join each flat
-    # to its nearest bore vertex and fan each half arc to the nearer corner.
+    # Join each flat to its nearest ring vertex and fan each half arc
+    # to the nearer corner. A Boolean can erase the gap at all six flats.
     step = sides//6
     cap = []
     for i in range(6):
@@ -136,7 +136,7 @@ def _hex_nut(outer, diameter, length, fmt):
             cap.append(((k+1)%sides, k, left if k < middle else right))
     cap = np.asarray(cap, dtype=np.uint64)
 
-    # A rounded bore can touch a flat between its two corners without
+    # A rounded ring can touch a flat between its two corners without
     # merging any vertices. Each cap triangle must still face +Z.
     def cap_faces_up(points):
         a, b, c = points[cap].transpose(1, 0, 2)
@@ -144,18 +144,31 @@ def _hex_nut(outer, diameter, length, fmt):
         u, v = (c-a).T
         return np.all(dx*v > dy*u)
 
+    feature = "Nut bore" if kind == "nut" else "Bolt shank"
     if not cap_faces_up(xy):
-        raise ValueError("Nut bore reaches a flat at mesh precision. Increase the clearance.")
+        raise ValueError(f"{feature} reaches a flat at mesh precision. Increase the clearance.")
     if fmt == "stl" and not cap_faces_up(xy.astype(np.float32).astype(np.float64)):
-        raise ValueError("Nut bore reaches a flat at STL precision. Use OBJ or increase the clearance.")
+        raise ValueError(f"{feature} reaches a flat at STL precision. Use OBJ or increase the clearance.")
 
-    # Each cap triangle begins with one boundary edge. Use it to close
-    # the outside and bore walls, which have opposite winding.
+    # Each cap triangle starts with one boundary edge. The inside edges
+    # run clockwise, so extruding them down makes an outward-facing shank.
     n = len(xy)
     a, b, _ = cap.T
     walls = np.column_stack((a, b, b+n, a, b+n, a+n)).reshape(-1, 3)
-    faces = np.vstack((cap+n, cap[:, ::-1], walls))
-    points = np.vstack([np.column_stack((xy, np.full(n, z))) for z in (-length/2, length/2)])
+    if kind == "nut":
+        z = np.repeat((-length/2, length/2), n)
+        faces = np.vstack((cap+n, cap[:, ::-1], walls))
+    else:
+        def disk(first, count):
+            i = np.arange(first+1, first+count-1, dtype=np.uint64)
+            return np.column_stack((np.full_like(i, first), i, i+1))
+
+        # Both walls share the underside at Z=0. Close only the two far ends.
+        z = np.zeros(2*n)
+        z[n:n+sides] = -length
+        z[n+sides:] = .65*diameter
+        faces = np.vstack((cap[:, ::-1], walls, disk(n, sides)[:, ::-1], disk(n+sides, 6)))
+    points = np.column_stack((np.vstack((xy, xy)), z))
     return md.Manifold(md.Mesh64(points, faces))
 
 
@@ -227,17 +240,14 @@ def register(server, primitive, export):
                         length: Dim, outer: Dim, format: Fmt = "obj") -> dict[str, object]:
         """Unthreaded fit model. diameter = shank or through-hole diameter.
         outer = hex width across flats or washer OD. length = shank length or thickness.
-        Bolt head height is 0.65 times shank diameter and underside sits at Z=0."""
+        Bolt head height is 0.65 times shank diameter and underside sits at Z=0.
+        Use OBJ for small clearances between the shank or bore and the flats."""
         if outer <= diameter:
             raise ValueError("Outer dimension must exceed shaft or hole diameter")
         if kind == "washer":
             part = primitive("pipe",(outer/2,diameter/2,length),96)
-        elif kind == "nut":
-            part = _hex_nut(outer, diameter, length, format)
         else:
-            h = diameter*.65
-            head = cylinder(outer/math.cos(math.pi/6), h, 6)
-            part = head.translate((0,0,h/2)) + cylinder(diameter,length).translate((0,0,-length/2))
+            part = _hex_fastener(kind, outer, diameter, length, format)
         return export(kind,format,part,threaded=False)
 
     @server.tool()
