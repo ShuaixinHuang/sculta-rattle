@@ -1,4 +1,4 @@
-"""Processing for Sculta's local MCP tools. All geometry stays in source units."""
+"""Processing for Sculta's local MCP tools. Geometry is returned in source units."""
 # SPDX-License-Identifier: GPL-3.0-or-later
 import io
 import math
@@ -165,17 +165,24 @@ def repair_mesh(points, triangles, fill):
     return np.asarray(mesh.vertices), np.asarray(mesh.faces), len(mesh.faces)-before
 
 
-def simplify_mesh(points, triangles, target, *, origin=(0., 0., 0.)):
+def simplify_mesh(points, triangles, target, *, bounds):
     import fast_simplification
     if not 4 <= target < len(triangles):
         raise ValueError("Choose a triangle target between 4 and the original count minus one")
-    # Keep large translations out of the squared plane errors. Subtraction
-    # also provides the private working copy needed by the simplifier.
+    lo, hi = bounds
+    origin = measurement_origin(lo, hi)
+    # The simplifier uses absolute thresholds for squared plane errors.
+    # Bring the typical target edge length (span / sqrt(target)) near one.
+    # A power of two preserves the bits of vertices that survive unchanged.
+    _, exponent = math.frexp(math.sqrt(target) / max(hi - lo))
+    scale = math.ldexp(1., exponent)
     shifted = any(origin)
     local = points - origin if shifted else points.copy()
+    local *= scale
     p, f = fast_simplification.simplify(local, triangles.astype(np.int32), target_count=target)
     if len(f) >= len(triangles) or len(f) < 4:
         raise ValueError("No usable reduction. Try a higher target.")
+    p /= scale
     if shifted:
         p += origin
     return p, f

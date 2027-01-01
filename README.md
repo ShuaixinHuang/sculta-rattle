@@ -522,7 +522,7 @@ Update dependencies with `.venv/bin/python -m pip install -r tools/requirements-
 | `sculta_simplify` | `{"filename":"part.obj","target_triangles":1500,"max_volume_change":0.02}` | Quadric reduction for closed solids up to 500k triangles. Returns actual count and relative volume change. Rejects changes in the list of shell genera. |
 | `sculta_render` | `{"filename":"part.obj","view_size":384}` | Full-resolution CPU depth-buffer preview for up to 500k triangles. Each view is 128–768 pixels. Returns a PNG image and its local path. |
 
-Repair and reduction accept `"format":"stl"` or default to OBJ. Enable `fill_small_holes` only for unintended triangular or quadrilateral openings. Recheck dimensions with `sculta_inspect` since a volume tolerance does not bound local surface error. The image helps a vision-capable client review geometry. It contains no textures.
+Repair and reduction accept `"format":"stl"` or default to OBJ. Enable `fill_small_holes` only for unintended triangular or quadrilateral openings. Simplification normalizes the scale of the referenced geometry internally and restores the original units and position before checking and saving the result. The triangle target is approximate. Recheck dimensions with `sculta_inspect` since a volume tolerance does not bound local surface error. The image helps a vision-capable client review geometry. It contains no textures.
 
 #### 一次返回四视图和检测结果 · Preview and inspect together
 

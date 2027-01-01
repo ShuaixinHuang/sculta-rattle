@@ -706,6 +706,32 @@ class InspectionCacheTest(unittest.TestCase):
         self.assertEqual(cut.contours, 1)
         self.assertAlmostEqual(cut.area, cylinder.slice(.25).area(), places=8)
 
+    def test_simplify_across_unit_scales(self):
+        mesh = mcp.md.Manifold.sphere(1, 64).to_mesh64()
+        for fmt in ("obj", "stl"):
+            path = self.folder / ("sphere." + fmt)
+            # Powers of two preserve all input bits in both file formats.
+            # The same surface should then give the same edge collapses.
+            for radius in (1., 2.**-30, 2.**30):
+                with self.subTest(fmt=fmt, radius=radius):
+                    data = mcp.encode_mesh(fmt, mesh.vert_properties[:, :3]*radius, mesh.tri_verts)
+                    if fmt == "obj" and radius != 1:
+                        data += b"v 1e15 0 0\n"  # Unused, outside the solid bounds.
+                    path.write_bytes(data)
+                    result = mcp.sculta_simplify(path.name, 1000, max_volume_change=.005, format=fmt)
+                    self.assertEqual(path.read_bytes(), data)
+                    saved = Path(result.path).name
+                    points, faces = mcp.analysis_mesh(saved)
+                    self.assertEqual(len(faces), 1000)
+                    self.assertTrue(mcp.sculta_inspect(saved).solid_check_passed)
+                    unit = points / radius
+                    self.assertLess(np.max(np.abs(np.linalg.norm(unit, axis=1) - 1)), .006)
+                    if radius == 1:
+                        expected, indices = unit, faces
+                    else:
+                        np.testing.assert_array_equal(unit, expected)
+                        np.testing.assert_array_equal(faces, indices)
+
     def test_repair_orientation_at_large_offsets(self):
         # These edges are exactly one coordinate step along X. Summing signed
         # volume in world coordinates can give zero for either winding.
