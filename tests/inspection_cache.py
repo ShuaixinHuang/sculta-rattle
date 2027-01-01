@@ -256,6 +256,43 @@ class ThreeMFImportTest(unittest.TestCase):
                                             [-195, 2000, -3000]], rtol=1e-15)
         np.testing.assert_array_equal(faces, [[2, 0, 1]])
 
+    def test_convert_units_before_rounding_vertex_coordinates(self):
+        for unit, value, mm in [
+            ("micron", "1.7e-2", .000017), ("centimeter", ".011", .11),
+            ("inch", "0.007", .1778), ("foot", ".003", .9144), ("meter", "1.001", 1001.),
+        ]:
+            with self.subTest(unit=unit):
+                vertices = (f'<vertex x="{value}" y="0" z="-0"/>'
+                            f'<vertex x="0" y="-{value}" z="0"/>'
+                            f'<vertex x="0" y="0" z="{value}"/>')
+                points, faces, source = self.read_mesh(vertices, self.triangle, unit=unit)
+                self.assertEqual(source, unit)
+                np.testing.assert_array_equal(points, np.diag([mm, -mm, mm]))
+                self.assertTrue(np.signbit(points[0, 2]))
+                np.testing.assert_array_equal(faces, [[2, 0, 1]])
+
+    def test_build_translation_and_units_preserve_adjacent_planes(self):
+        # Translating in cm and rounding before converting to mm collapses
+        # the first edge and doubles the next one. Both fit in float64 mm.
+        vertices = ('<vertex x=".025" y="0" z="0"/>'
+                    '<vertex x=".0375" y="0" z=".1"/>'
+                    '<vertex x=".05" y=".1" z="0"/>')
+        # Shear Y by Z and reflect Z, using the source Z in two output axes.
+        transform = "1 0 0 0 1 0 0 1 -1 80000000000000 0 0"
+        points, faces, _ = self.read_mesh(vertices, self.triangle, transform=transform,
+                                          unit="centimeter")
+        np.testing.assert_array_equal(points - [8e14, 0, 0],
+                                      [[.25, 0, 0], [.375, 1, -1], [.5, 1, 0]])
+        np.testing.assert_array_equal(faces, [[2, 1, 0]])
+
+    def test_unit_conversion_rejects_malformed_decimal_fields(self):
+        for value in ("1.2.3", "1__2"):
+            vertices = (f'<vertex x="{value}" y="0" z="0"/>'
+                        '<vertex x="0" y="1" z="0"/><vertex x="0" y="0" z="1"/>')
+            for transform in (None, "1 0 0 0 1 0 0 0 1 0 0 0"):
+                with self.subTest(value=value, transform=transform), self.assertRaises(ValueError):
+                    self.read_mesh(vertices, self.triangle, transform=transform, unit="inch")
+
     def test_tiny_invertible_transform_preserves_winding(self):
         # Its determinant underflows float64, but each transformed coordinate fits.
         vertices = ('<vertex x="1e110" y="0" z="0"/><vertex x="0" y="1e110" z="0"/>'
