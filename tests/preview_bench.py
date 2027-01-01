@@ -31,6 +31,13 @@ def diagonal_box(layers):
     return points, np.vstack((walls, cap[:, ::-1], cap + 4*layers))
 
 
+def slanted_box(layers):
+    """Shear the box so its subdivided walls cover thin diagonal strips."""
+    points, faces = diagonal_box(layers)
+    points[:, 1] += points[:, 2]/8
+    return points, faces
+
+
 def bench(renderers, points, faces):
     points.setflags(write=False)
     faces.setflags(write=False)
@@ -76,5 +83,6 @@ if __name__ == "__main__":
     for n in (150, 500):
         bench(renderers, *grid(n))
     bench(renderers, *diagonal_box(32))
+    bench(renderers, *slanted_box(64))
     if args.baseline:
-        print("Identical PNG output for both grids and the diagonal box")
+        print("Identical PNG output for both grids and both boxes")
