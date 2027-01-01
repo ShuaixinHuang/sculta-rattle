@@ -430,16 +430,23 @@ def _obj_chunks(stream):
 
 # Only batch complete runs of simple records. Bound both numeric widths
 # and the number of rows the regex engine needs to keep at once.
-def _obj_run(name, row):
-    return rb"^(?P<%s>(?:%s\n){8,256})" % (name, row)
+def _obj_runs(corner, face_rows):
+    def run(name, row, rows=256):
+        return rb"(?P<%s>(?:%s\n){8,%d})" % (name, row, rows)
+
+    return re.compile(rb"^(?:" + b"|".join((
+        run(b"vertices", b"v" + rb" [-+.0-9eE]{1,64}"*3),
+        run(b"attributes", rb"v[tn] [^\n]{0,256}"),
+        run(b"triangles", b"f" + corner*3, face_rows),
+        run(b"quads", b"f" + corner*4, face_rows),
+    )) + rb")", re.MULTILINE)
 
 
-# Six decimal digits cover all valid indices without overflowing np.fromstring.
-_OBJ_RUN = re.compile(b"|".join((
-    _obj_run(b"vertices", b"v" + rb" [-+.0-9eE]{1,64}"*3),
-    _obj_run(b"triangles", b"f" + rb" [0-9]{1,6}"*3),
-    _obj_run(b"quads", b"f" + rb" [0-9]{1,6}"*4),
-)), re.MULTILINE)
+# Six digits cover all valid position indices. Keep plain runs large and
+# bound the extra regex state for optional signs and texture/normal indices.
+_OBJ_RUN = _obj_runs(rb" [0-9]{1,6}", 256)
+_OBJ_INDEXED_RUN = _obj_runs(rb" [+-]?[0-9]{1,6}(?:/[-+0-9/]{1,15})?", 64)
+_OBJ_POSITION = re.compile(rb" ([+-]?[0-9]{1,6})")
 
 
 def _obj_blocks(stream):
@@ -447,10 +454,13 @@ def _obj_blocks(stream):
         if index == 0:
             block = block.removeprefix(b"\xef\xbb\xbf")
         start = 0
-        for run in _OBJ_RUN.finditer(block):
+        indexed = b"/" in block or b"-" in block or b"+" in block
+        pattern = _OBJ_INDEXED_RUN if indexed else _OBJ_RUN
+        for run in pattern.finditer(block):
             if start < run.start():
                 yield None, block[start:run.start()]
-            yield run.lastgroup, run[0]
+            if run.lastgroup != "attributes":
+                yield run.lastgroup, run[0]
             start = run.end()
         if start < len(block):
             yield None, block[start:]
@@ -491,7 +501,7 @@ def read_obj(stream, limit):
         if kind == "vertices":
             # Match scalar float() rounding, including subnormals and signed zero.
             try:
-                values = np.fromiter(map(float, block.replace(b"v ", b"").split()), np.float64)
+                values = np.fromiter(map(float, block.replace(b"v", b" ").split()), np.float64)
             except ValueError:
                 pass  # Let the line reader identify the first invalid record.
             else:
@@ -501,11 +511,20 @@ def read_obj(stream, limit):
                     continue
         elif kind is not None:
             width = 4 if kind == "quads" else 3
-            ids = np.fromstring(block.replace(b"f ", b""), dtype=np.int64, sep=" ")
+            if b"/" in block:
+                # Only the position before the first slash defines connectivity.
+                ids = np.asarray(_OBJ_POSITION.findall(block), dtype=np.int64)
+            else:
+                ids = np.fromstring(block.replace(b"f", b" "), dtype=np.int64, sep=" ")
             ids = ids.reshape(-1, width)
+            # A run cannot contain vertex declarations. Resolve all negative
+            # references against the current count, keeping zero invalid.
+            n = len(coords)//3
+            if b"-" in block:
+                np.add(ids, n+1, out=ids, where=ids < 0)
             start = len(indices)//3
             end = start + len(ids)*(width-2)
-            if end <= limit and ids.min() >= 1 and ids.max() <= len(coords)//3:
+            if end <= limit and ids.min() >= 1 and ids.max() <= n:
                 ids -= 1
                 if width == 4:
                     quads.frombytes(np.arange(start, end, 2, dtype=np.int64).tobytes())

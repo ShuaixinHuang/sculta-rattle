@@ -49,6 +49,35 @@ class OBJImportTest(unittest.TestCase):
                 self.assertEqual(triangles.dtype, np.int64)
                 self.assertTrue(vertices.flags.c_contiguous and triangles.flags.c_contiguous)
 
+    def test_signed_and_attributed_faces_use_current_vertex_count(self):
+        square = b"v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\n"
+        attrs = b"vt 0 1\n"*16 + b"vn 0 0 1\n"*16
+        tri = b"f +000005/-000001/+000003 -003//+2 7/1\n"
+        quad = b"f -4/4/1 -3/3/1 -2/2/1 -1/1/1\n"
+        data = (square*2 + attrs + tri*264 + b"f -4 -3 -2\n"*8 +
+                square*2 + quad*264)
+        expected = [[4, 5, 6]]*272 + [[12, 13, 14], [12, 14, 15]]*264
+        # Complete runs, including both eight-row tails, stay batched.
+        with patch.object(mcp, "_obj_records", side_effect=AssertionError("unexpected fallback")):
+            points, faces = mcp.read_obj(BytesIO(data), len(expected))
+        self.assertEqual(len(points), 16)
+        np.testing.assert_array_equal(faces, expected)
+
+    def test_signed_and_attributed_batch_validation(self):
+        square = b"v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\n"
+        tri = b"f -4/3/2 -3//1 -2/1\n"
+        quad = b"f -4 -3 -2 -1\n"
+        for data, limit, message in [
+            (tri*8 + b"f 1/4 2//2 -0/3/4\n", 9, "vertex index"),
+            (tri*8 + b"f -5/1 -3/1 -2/1\nv 0 0 1\n", 9, "vertex index"),
+            (tri*8 + b"f -4 -3 +5\nv 0 0 1\n", 9, "vertex index"),
+            (quad*7 + b"f -4 -3 -2 -5\n", 16, "vertex index"),
+            (quad*8, 15, "at most 15 triangles"),
+            (b"f -4/1 -2/3 -3/2 -1/4\n"*8, 16, "convex quads"),
+        ]:
+            with self.subTest(data=data), self.assertRaisesRegex(ValueError, message):
+                mcp.read_obj(BytesIO(square + data), limit)
+
     def test_records_split_across_short_reads(self):
         class ShortReads(BytesIO):
             def read(self, size):
