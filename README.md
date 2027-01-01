@@ -449,7 +449,7 @@ Call `sculta_assemble` with closed model basenames from the output folder. Repla
 ```
 
 - Each instance needs a unique ASCII identifier. Rotate about the origin in XYZ degrees. With `mate_to`, align bounding-box centers or place outside an earlier part’s ±X, ±Y or ±Z bounding face. Apply `offset` in world coordinates last. These are static placements, not joint constraints.
-- For parts modeled far from the origin, `mate_to` uses local coordinates to preserve small offsets during alignment. The reported `translation` is relative to the original mesh. If that translation is too large to represent a small offset, use the assembled OBJ and `bounds` to check the final position. Keep the assembly near the origin for fine clearances.
+- Parts modeled far from the origin use local coordinates during rotation and mating to preserve small offsets. The reported `translation` is relative to the original mesh and equals `offset` when `mate_to` is absent. If a mate’s translation is too large to represent a small offset, use the assembled OBJ and `bounds` to check the final position. Keep the assembly near the origin for fine clearances.
 - Pair checks use the assembled positions. Positive intersection volume reports `interference`. Touching or a gap within tolerance reports `contact`. Other pairs report `separate`. Always choose a tolerance appropriate for the mesh resolution and model units.
 - The OBJ keeps named objects in place. The CSV groups identical source filenames. Only the four-view PNG moves parts apart, ordered by center along the explosion axis. The response includes per-instance translations, preview shifts, pair classifications, overlap volumes and all three paths.
 - Limits: 2–16 instances, 100,000 triangles including repeats. Inputs stay unchanged. Interference volumes are mesh estimates, not manufacturing clearance guarantees.
@@ -610,7 +610,11 @@ Call `sculta_compose` with these arguments. Sculta generates the primitives and 
 ]}
 ```
 
-Use a dedicated output directory containing only models the client may read. Replace flange.stl with the actual basename. Inputs must be closed, consistently outward, non-self-intersecting solids (OBJ triangles/convex quads or binary STL, ≤16 MiB). No repair or self-intersection check. Each operand is scaled, rotated in degrees around XYZ, translated, then optionally repeated around world Z. Copies form a union before the step. Up to 64 steps, 128 instances and 500,000 triangles per operand/result. Output is a new mesh without materials or feature history. The reported volume uses the saved coordinates, including float32 rounding for STL. MCP rejects STL exports if rounding merges vertices, collapses a triangle or turns a face normal by 90° or more. Move the model closer to the origin or export OBJ.
+Use a dedicated output directory containing only models the client may read. Replace flange.stl with the actual basename. Inputs must be closed, consistently outward, non-self-intersecting solids (OBJ triangles/convex quads or binary STL, ≤16 MiB). No repair or self-intersection check. Each operand is scaled, rotated in degrees around XYZ, translated, then optionally repeated around world Z. Copies form a union before the step. Up to 64 steps, 128 instances and 500,000 triangles per operand/result.
+
+For imported models far from the origin, Sculta scales and rotates the local shape separately from its world position. This preserves small features when a translation brings the model back near the origin. Detail already lost in the source file cannot be recovered.
+
+Output is a new mesh without materials or feature history. The reported volume uses the saved coordinates, including float32 rounding for STL. MCP rejects STL exports if rounding merges vertices, collapses a triangle or turns a face normal by 90° or more. Move the model closer to the origin or export OBJ.
 
 STL 体积按单精度舍入后的坐标计算。如果舍入导致顶点重合、三角形退化或法向偏转至少 90°，MCP 会拒绝导出 STL。请将模型移近原点，或使用 OBJ 保留坐标精度。
 

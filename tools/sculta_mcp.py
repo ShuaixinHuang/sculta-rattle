@@ -7,6 +7,7 @@ import json
 from mcp.types import CallToolResult, TextContent, ImageContent
 from mesh_ops import (arrays, measurement_origin, render_views, repair_mesh, simplify_mesh,
                       triangle_normals, write_obj_mesh)
+from mesh_transform import transform_model
 from section_export import section_bytes, slice_mesh
 from assembly_motion import sweep
 from assembly import Axis, Instance, place, check_pairs, layout, export_geometry, bill
@@ -916,6 +917,7 @@ def operand(step, primitive):
         if step.dimensions:
             raise ValueError("Use scale to resize imported models")
         solid = from_mesh(*read_model(step.filename))
+        return transform_model(solid, step.rotate_deg, step.translate, step.scale)
     else:
         solid = primitive(step.shape,tuple(step.dimensions),step.segments)
     return solid.scale(step.scale).rotate(step.rotate_deg).translate(step.translate)
