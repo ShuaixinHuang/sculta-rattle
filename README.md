@@ -670,6 +670,10 @@ Use an installed font covering the whole line. Linear copies advance in world XY
 
 Call again with `{"design":"design-EXAMPLE.json","changes":{"thickness":10},"format":"stl"}`, substituting the returned basename. Targets use zero-based step and component indices. Each value equals `factor × parameter + offset` (defaults 1 and 0). Bind dimensions, translate, rotate_deg, scale, pitch or wrap_radius. Recipes store references to inputs, so retain the source meshes, images and fonts. Bindings must be explicit. Imported meshes have no inferred feature history.
 
+绑定公式按解析后各数值的十进制表示计算，在乘法和加法都完成后才将结果转回浮点数。例如，圆锥顶面半径设为 `0.1 × 3 − 0.3` 时得到零，生成尖顶。非零半径仍须大于 `1e-9`。
+
+Bindings use the decimal representations of the parsed numbers and round to a float only after the addition. For example, a cone's top radius of `0.1 × 3 − 0.3` gives exactly zero and produces a point. Nonzero cone radii must still exceed `1e-9`.
+
 | sculta_compose | 参数与限制 · Parameters and limits |
 |---|---|
 | `round_box`, `chamfer_box` | 全边圆角或倒角毛坯 · [width, depth, height, edge], edge below half the smallest side. Rounded stock uses multiples of four segments. |

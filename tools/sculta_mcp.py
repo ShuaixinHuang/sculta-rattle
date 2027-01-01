@@ -20,6 +20,7 @@ import plate_drawing
 import argparse
 from array import array
 from collections import OrderedDict
+from fractions import Fraction
 from hashlib import sha256
 from io import BytesIO
 from threading import Lock
@@ -1075,6 +1076,12 @@ class Binding(BaseModel, extra="forbid"):
     factor: Z = 1
     offset: Z = 0
 
+    def evaluate(self, values: dict[str, float]) -> float:
+        # A rounded product can turn a zero cone radius into a negative
+        # value or distort a thin wall. Round only after adding the offset.
+        parameter = Fraction(str(values[self.parameter]))
+        return float(Fraction(str(self.factor)) * parameter + Fraction(str(self.offset)))
+
 
 class Recipe(BaseModel, extra="forbid"):
     steps: Annotated[list[Part], Field(min_length=1,max_length=64)]
@@ -1092,6 +1099,7 @@ def sculta_parametric(design: Recipe | str, changes: dict[str,Z] | None = None,
                       format: Format = "obj") -> Rebuilt:
     """Build a design {steps,bindings,values} or rebuild from its returned recipe basename.
     Each zero-based binding writes factor*parameter+offset to an existing field component.
+    Bindings use the decimal representations of parsed inputs and round only the final result.
     Pass changes by parameter name. Saves a fresh recipe and mesh, preserving originals.
     """
     if isinstance(design,str):
@@ -1112,7 +1120,7 @@ def sculta_parametric(design: Recipe | str, changes: dict[str,Z] | None = None,
         if target in targets or b.step>=len(rows):
             raise ValueError("Duplicate target or missing step")
         targets.add(target)
-        value = design.values[b.parameter]*b.factor+b.offset
+        value = b.evaluate(design.values)
         row = rows[b.step]
         if b.field=="wrap_radius" and b.index==0:
             row[b.field] = value
