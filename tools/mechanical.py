@@ -87,7 +87,7 @@ def helix(mean_diameter, wire, pitch, turns):
     return md.Manifold(md.Mesh64(points,np.asarray(faces,dtype=np.uint64)))
 
 
-def coupling(outer, length, bore_a, bore_b):
+def _sleeve_mesh(outer, length, bore_a, bore_b, sides=_CYLINDER_SEGMENTS):
     """Join coaxial rings along a closed (diameter, Z) profile."""
     if max(bore_a, bore_b) >= outer:
         raise ValueError("Bores must be smaller than the outer diameter")
@@ -99,7 +99,6 @@ def coupling(outer, length, bore_a, bore_b):
         profile.extend([(bore_b, 0), (bore_a, 0)])
     profile.append((bore_a, -half))
 
-    sides = _CYLINDER_SEGMENTS
     angles = np.arange(sides)*math.tau/sides
     circle = np.column_stack((np.cos(angles), np.sin(angles)))/2
     points = np.vstack([np.column_stack((diameter*circle, np.full(sides, z)))
@@ -111,7 +110,46 @@ def coupling(outer, length, bore_a, bore_b):
     c = np.roll(a, -1, axis=0)
     d = np.roll(b, -1, axis=0)
     faces = np.stack((a, b, d, a, d, c), axis=-1).reshape(-1, 3)
-    return md.Manifold(md.Mesh64(points, faces))
+    return points, faces
+
+
+def coupling(outer, length, bore_a, bore_b):
+    return md.Manifold(md.Mesh64(*_sleeve_mesh(outer, length, bore_a, bore_b)))
+
+
+def _bearing(outer, bore, width, balls):
+    if outer <= bore:
+        raise ValueError("Outer diameter must exceed bore")
+    mid = (outer+bore)/4
+    gap = (outer-bore)/4
+    radius = min(gap*.46, width*.44, mid*math.sin(math.pi/balls)*.9)
+
+    # The outer ring's bore reaches inward at each facet midpoint. Bound
+    # that displacement at the bore radius, and allow both surfaces to
+    # round to float32 so OBJ and STL use the same ring resolution.
+    opening = 2*mid+gap
+    clearance = gap/2 - radius - outer*float(np.finfo(np.float32).eps)
+    for sides in (_CYLINDER_SEGMENTS, 2*_CYLINDER_SEGMENTS):
+        if opening/2 * (1-math.cos(math.pi/sides)) < clearance:
+            break
+    else:
+        raise ValueError("Radial gap too narrow for faceted rings. Increase the outer diameter "
+                         "or reduce the bore.")
+
+    inner_v, inner_f = _sleeve_mesh(2*mid-gap, width, bore, bore)
+    outer_v, outer_f = _sleeve_mesh(outer, width, opening, opening, sides)
+    # The inner ring fits inside its nominal radius and neighboring balls
+    # clear each other by construction. Keep all shells independently indexed.
+    ball = md.Manifold.sphere(radius, 24).to_mesh64()
+    angles = np.arange(balls)*math.tau/balls
+    centers = np.column_stack((mid*np.cos(angles), mid*np.sin(angles), np.zeros(balls)))
+    ball_v = centers[:, None, :] + ball.vert_properties[:, :3]
+    first = len(inner_v) + len(outer_v)
+    offsets = first + np.arange(balls, dtype=np.uint64)*len(ball.vert_properties)
+    ball_f = ball.tri_verts + offsets[:, None, None]
+    points = np.vstack((inner_v, outer_v, ball_v.reshape(-1, 3)))
+    faces = np.vstack((inner_f, outer_f + len(inner_v), ball_f.reshape(-1, 3)))
+    return md.Manifold(md.Mesh64(points, faces)), 2*radius
 
 
 def _hex_fastener(kind, outer, diameter, length, fmt):
@@ -288,21 +326,8 @@ def register(server, primitive, export):
                        balls: Annotated[int, Field(ge=3, le=48)] = 8,
                        format: Fmt = "obj") -> dict[str, object]:
         """Schematic ball bearing with two straight rings and separate balls, no cage or raceway."""
-        if outer <= bore:
-            raise ValueError("Outer diameter must exceed bore")
-        mid = (outer+bore)/4
-        gap = (outer-bore)/4
-        radius = min(gap*.46, width*.44, mid*math.sin(math.pi/balls)*.9)
-        if mid*(1-math.cos(math.pi/96)) >= gap/2-radius:
-            raise ValueError("Radial gap too narrow for faceted rings")
-        parts = [primitive("pipe",(mid-gap/2,bore/2,width),96),
-                 primitive("pipe",(outer/2,mid+gap/2,width),96)]
-        ball = md.Manifold.sphere(radius,24)
-        for i in range(balls):
-            angle = i*math.tau/balls
-            parts.append(ball.translate((mid*math.cos(angle),mid*math.sin(angle),0)))
-        return export("bearing",format,md.Manifold.batch_boolean(parts,md.OpType.Add),
-                      ball_count=balls,ball_diameter=radius*2)
+        part, diameter = _bearing(outer, bore, width, balls)
+        return export("bearing", format, part, ball_count=balls, ball_diameter=diameter)
 
     @server.tool()
     def sculta_planetary(module: Dim, width: Dim, sun_teeth: Teeth = 24,

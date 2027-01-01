@@ -565,6 +565,7 @@ async def exercise(folder):
         await check_nut_precision(client, invoke, folder)
         await check_flange_precision(client, invoke, folder)
         await check_coupling_precision(client, invoke, folder)
+        await check_bearing_precision(client, invoke, folder)
         # A radial/vertical section sweeps the same volume at any pitch.
         # Use the actual 16-sided section and 64 angular steps per turn.
         area = 16 * math.sin(math.tau/16) * .5**2 / 2
@@ -1478,6 +1479,67 @@ async def check_coupling_precision(client, invoke, folder):
         rejected = await client.call_tool("sculta_coupling",
             dict(outer=24, length=35, bore_a=a, bore_b=b))
         assert rejected.isError and set(folder.iterdir()) == before
+
+
+async def check_bearing_precision(client, invoke, folder):
+    import numpy as np
+    import trimesh
+
+    async def check(outer, bore, width, balls, fmt, sides=96):
+        model = (await invoke("bearing", outer=outer, bore=bore, width=width, balls=balls,
+                              format=fmt)).structuredContent
+        mesh = trimesh.load_mesh(model["path"], process=fmt == "stl")
+        assert mesh.is_watertight and mesh.is_winding_consistent
+        assert mesh.body_count == balls+2 and model["ball_count"] == balls
+        parts = mesh.split(only_watertight=False)
+        inner, rim = sorted((p for p in parts if p.euler_number == 0), key=lambda p: p.extents[0])
+        spheres = [p for p in parts if p.euler_number == 2]
+        assert len(spheres) == balls and all(p.volume > 0 for p in parts)
+        tol = outer * (1e-7 if fmt == "stl" else 1e-13)
+        mid, gap = (outer+bore)/4, (outer-bore)/4
+        radius = min(.46*gap, .44*width, .9*mid*math.sin(math.pi/balls))
+        assert math.isclose(model["ball_diameter"], 2*radius)
+        np.testing.assert_allclose(mesh.extents, [outer, outer, width], atol=tol, rtol=0)
+        radii = np.linalg.norm(inner.vertices[:, :2], axis=1)
+        np.testing.assert_allclose([radii.min(), radii.max()], [bore/2, mid-gap/2], atol=tol, rtol=0)
+
+        # Check each ball against its expected center, independent of mesh ordering.
+        seen = set()
+        for ball in spheres:
+            x, y, _ = ball.bounds.mean(axis=0)
+            i = round(math.atan2(y, x)*balls/math.tau) % balls
+            seen.add(i)
+            angle = math.tau*i/balls
+            center = (mid*math.cos(angle), mid*math.sin(angle), 0)
+            distances = np.linalg.norm(ball.vertices-center, axis=1)
+            np.testing.assert_allclose(distances, radius, atol=tol, rtol=0)
+        assert len(seen) == balls
+
+        # Separate indices alone could hide intersecting shells. Measure the
+        # distance from the origin to every actual edge of the outer bore.
+        xy = rim.vertices[rim.vertices[:, 2] > 0, :2]
+        hole = xy[np.linalg.norm(xy, axis=1) < mid+gap*.75]
+        assert len(hole) == sides
+        np.testing.assert_allclose(np.linalg.norm(hole, axis=1), mid+gap/2, atol=tol, rtol=0)
+        xx, yy = hole[np.argsort(np.arctan2(hole[:, 1], hole[:, 0]))].T
+        dx, dy = np.roll(xx, -1)-xx, np.roll(yy, -1)-yy
+        assert np.min((xx*dy-yy*dx)/np.hypot(dx, dy)) > mid+radius+tol
+
+    for fmt in ("obj", "stl"):
+        # Two of the 47 balls previously fused with the outer ring.
+        await check(20.26771, 19.73229, 1, 47, fmt, sides=192)
+        # The nominal gap clears 96 facets by only 1e-6 before STL rounding.
+        await check(20.26956, 19.73044, 1, 8, fmt, sides=192)
+        await check(32, 12, 10, 8, fmt)
+        await check(32, 12, 10, 48, fmt)
+        await check(12, 2, .25, 3, fmt)
+        await check(.0002, .000194, .00012, 8, fmt)
+    before = set(folder.iterdir())
+    for bore in (20, 19.999):
+        rejected = await client.call_tool("sculta_bearing", dict(outer=20, bore=bore, width=1))
+        assert rejected.isError and set(folder.iterdir()) == before
+        if bore < 20:
+            assert "Radial gap" in str(rejected.content)
 
 
 async def check_flange_precision(client, invoke, folder):
