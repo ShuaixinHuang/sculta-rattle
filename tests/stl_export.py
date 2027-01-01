@@ -68,6 +68,22 @@ class STLImportTest(unittest.TestCase):
 
 
 class STLExportTest(unittest.TestCase):
+    def test_distant_first_corner_preserves_normals_and_winding(self):
+        points = [(2.**40, 2.**40, 0.), (0., 0., 0.), (2.**-15, 0., 0.)]
+        faces = [[0, 1, 2], [1, 2, 0], [2, 0, 1]]
+        for order, sign in ((faces, 1), ([f[::-1] for f in faces], -1)):
+            data = mcp.binary_stl(points, order, 3)
+            for i, face in enumerate(order):
+                values = struct.unpack_from("<12f", data, 84+50*i)
+                self.assertEqual(values[:3], (0., 0., sign))
+                self.assertEqual(values[3:], tuple(x for j in face for x in points[j]))
+
+        # The orientation check also needs the pre-rounding normal.
+        close = [(10., 10., 0.), (0., 0., 0.), (1e-8, 1.0000001e-8, 0.)]
+        data = mcp.binary_stl(close, faces, 3)
+        for i in range(3):
+            self.assertEqual(struct.unpack_from("<3f", data, 84+50*i), (0., 0., -1.))
+
     def test_mixed_faces_and_rounded_normals(self):
         points = [(-0.0, 0, 0), (1.1, 0, 0), (1.1, 2, 0), (0, 2, 0), (1, 1, 0.75)]
         faces = [[0, 1, 2, 3], [2, 1, 4]]
