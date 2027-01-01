@@ -231,6 +231,7 @@ async def exercise(folder):
         for args in [dict(design=recipe,changes={"missing":9}),dict(design="../"+recipe),
                      dict(design=recipe,changes={"thickness":-2})]:
             assert (await client.call_tool("sculta_parametric",args)).isError
+        await check_parametric_precision(client, folder, inspect)
         print("Parameter rebuild, edge profiles, cylinder wrapping and raster relief passed")
         import base64
         from io import BytesIO
@@ -1266,6 +1267,46 @@ async def check_heightmap_png(folder, compose):
         image.save(marked, transparency=32768)
     _, masked = await sample(marked)
     np.testing.assert_allclose(masked, heights, rtol=1e-12)
+
+
+async def check_parametric_precision(client, folder, inspect):
+    def design(shape, value, factor, offset):
+        binding = dict(step=0, field="dimensions", index=1, parameter="size",
+                       factor=factor, offset=offset)
+        return dict(steps=[dict(op="base", shape=shape, dimensions=[2, 1, 4])],
+                    values={"size": value}, bindings=[binding])
+
+    async def build(recipe, **options):
+        reply = await client.call_tool("sculta_parametric", dict(design=recipe, **options))
+        assert not reply.isError, reply.content
+        return reply.structuredContent
+
+    # Both expressions give a pointed cone. Binary multiplication left a
+    # tiny positive or negative radius and caused two different rejections.
+    first = await build(design("cone", 3, .1, -.3))
+    second = await build(design("cone", .7, 3, -2.1))
+    for cone in (first, second):
+        vertices = [tuple(map(float, line.split()[1:]))
+                    for line in Path(cone["path"]).read_text().splitlines() if line.startswith("v ")]
+        assert [p for p in vertices if p[2] == 2] == [(0, 0, 2)]
+
+    # A genuinely nonzero radius below the CLI minimum must not snap to zero.
+    before = set(folder.iterdir())
+    for value in (3.000000001, 2.999999999):
+        request = dict(design=first["recipe"], changes={"size": value})
+        assert (await client.call_tool("sculta_parametric", request)).isError
+    assert set(folder.iterdir()) == before
+
+    # Rounding the product before the offset changed 0.0002 to 0.000244140625.
+    box = await build(design("box", 1.0000000000000002, 1e12, -1e12))
+    replay = await build(box["recipe"])
+    changed = await build(box["recipe"], changes={"size": 1.0000000000000004}, format="stl")
+    stl_width, = struct.unpack("<f", struct.pack("<f", .0004))
+    for model, width in [(box, .0002), (replay, .0002), (changed, stl_width)]:
+        saved = await inspect(Path(model["path"]).name)
+        assert saved["dimensions_xyz"] == model["dimensions_xyz"] == [2, width, 4]
+        assert saved["solid_check_passed"] and math.isclose(saved["volume"], 8*width)
+        assert math.isclose(model["volume"], saved["volume"])
 
 
 async def check_flange_precision(client, invoke, folder):
