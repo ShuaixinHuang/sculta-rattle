@@ -976,13 +976,12 @@ def from_mesh(points, triangles):
     return solid
 
 
-def solid_origin(solid):
-    lo, hi = np.asarray(solid.bounding_box()).reshape(2, 3)
-    return measurement_origin(lo, hi)
+def solid_bounds(solid):
+    return np.asarray(solid.bounding_box()).reshape(2, 3)
 
 
 def _local_solid(solid):
-    origin = solid_origin(solid)
+    origin = measurement_origin(*solid_bounds(solid))
     return solid.translate((-origin).tolist()) if origin.any() else solid
 
 
@@ -1280,7 +1279,7 @@ def sculta_simplify(filename: str, target_triangles: Annotated[int, Field(ge=4, 
     p, f = analysis_mesh(filename)
     source = validate_mesh_with_volume(p, f)
     # The validated solid excludes unreferenced OBJ vertices from its bounds.
-    points, faces = simplify_mesh(p, f, target_triangles, origin=solid_origin(source[0]))
+    points, faces = simplify_mesh(p, f, target_triangles, bounds=solid_bounds(source[0]))
     return save_processed("lod", format, points, faces, len(f), source=source, limit=max_volume_change)
 
 
