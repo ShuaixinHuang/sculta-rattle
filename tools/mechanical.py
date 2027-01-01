@@ -87,6 +87,33 @@ def helix(mean_diameter, wire, pitch, turns):
     return md.Manifold(md.Mesh64(points,np.asarray(faces,dtype=np.uint64)))
 
 
+def coupling(outer, length, bore_a, bore_b):
+    """Join coaxial rings along a closed (diameter, Z) profile."""
+    if max(bore_a, bore_b) >= outer:
+        raise ValueError("Bores must be smaller than the outer diameter")
+    # A Boolean tolerance based on the whole sleeve can erase a thin wall
+    # or a small shoulder. Give each requested ring its own vertices.
+    half = length/2
+    profile = [(outer, -half), (outer, half), (bore_b, half)]
+    if bore_a != bore_b:
+        profile.extend([(bore_b, 0), (bore_a, 0)])
+    profile.append((bore_a, -half))
+
+    sides = _CYLINDER_SEGMENTS
+    angles = np.arange(sides)*math.tau/sides
+    circle = np.column_stack((np.cos(angles), np.sin(angles)))/2
+    points = np.vstack([np.column_stack((diameter*circle, np.full(sides, z)))
+                        for diameter, z in profile])
+    # Walk around each ring, then along the profile. Both seams wrap
+    # to the same vertex indices so the two end faces close the sleeve.
+    a = np.arange(len(points), dtype=np.uint64).reshape(-1, sides)
+    b = np.roll(a, -1, axis=1)
+    c = np.roll(a, -1, axis=0)
+    d = np.roll(b, -1, axis=0)
+    faces = np.stack((a, b, d, a, d, c), axis=-1).reshape(-1, 3)
+    return md.Manifold(md.Mesh64(points, faces))
+
+
 def _check_flange_holes(part, thickness, bore, centers, hole_diameter, fmt):
     """Check the cut and both ends of each hole before writing the mesh."""
     from scipy.spatial import cKDTree
@@ -192,15 +219,7 @@ def register(server, primitive, export):
     def sculta_coupling(outer: Dim, length: Dim, bore_a: Dim, bore_b: Dim,
                         format: Fmt = "obj") -> dict[str, object]:
         """Rigid sleeve with coaxial bores meeting halfway. A faces -Z and B faces +Z."""
-        if max(bore_a,bore_b) >= outer:
-            raise ValueError("Bores must be smaller than the outer diameter")
-        part = cylinder(outer,length)
-        if bore_a == bore_b:
-            part = drill(part,bore_a,length)
-        else:
-            part = part - cylinder(bore_a,length).translate((0,0,-length/2))
-            part = part - cylinder(bore_b,length).translate((0,0,length/2))
-        return export("coupling",format,part)
+        return export("coupling", format, coupling(outer, length, bore_a, bore_b))
 
     @server.tool()
     def sculta_spring(mean_diameter: Dim, wire: Dim, pitch: Dim,
