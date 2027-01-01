@@ -562,6 +562,7 @@ async def exercise(folder):
             if tool == "spring":
                 assert math.isclose(check["dimensions_xyz"][2],32)
         await check_flange_precision(client, invoke, folder)
+        await check_coupling_precision(client, invoke, folder)
         # A radial/vertical section sweeps the same volume at any pitch.
         # Use the actual 16-sided section and 64 angular steps per turn.
         area = 16 * math.sin(math.tau/16) * .5**2 / 2
@@ -1307,6 +1308,56 @@ async def check_parametric_precision(client, folder, inspect):
         assert saved["dimensions_xyz"] == model["dimensions_xyz"] == [2, width, 4]
         assert saved["solid_check_passed"] and math.isclose(saved["volume"], 8*width)
         assert math.isclose(model["volume"], saved["volume"])
+
+
+async def check_coupling_precision(client, invoke, folder):
+    async def check(outer, length, a, b, fmt):
+        model = (await invoke("coupling", outer=outer, length=length, bore_a=a, bore_b=b,
+                              format=fmt)).structuredContent
+        path = Path(model["path"])
+        report = (await invoke("inspect", filename=path.name)).structuredContent
+        assert report["solid_check_passed"] and report["dimensions_xyz"][2] == length
+        if fmt == "stl":
+            points = {face[i:i+3] for face in struct.iter_unpack("<12x9f2x", path.read_bytes()[84:])
+                      for i in (0, 3, 6)}
+        else:
+            points = {tuple(map(float, line.split()[1:]))
+                      for line in path.read_text().splitlines() if line.startswith("v ")}
+        # Check each end and the shoulder independently. A closed mesh with
+        # the expected total length can still have lost its step.
+        rings = {-length/2: (a, outer), length/2: (b, outer)}
+        if a != b:
+            rings[0] = sorted((a, b))
+        assert {z for _, _, z in points} == set(rings)
+        for z, (inner, rim) in rings.items():
+            diameters = sorted(2*math.hypot(x, y) for x, y, h in points if h == z)
+            assert len(diameters) == 192
+            for actual, expected in zip(diameters, [inner]*96 + [rim]*96):
+                assert math.isclose(actual, expected, rel_tol=1e-7 if fmt == "stl" else 1e-14)
+        volume = 96*math.sin(math.tau/96)*length/16 * ((outer-a)*(outer+a) + (outer-b)*(outer+b))
+        assert math.isclose(report["volume"], volume, rel_tol=1e-6)
+        assert math.isclose(model["volume"], report["volume"])
+
+    for fmt in ("obj", "stl"):
+        for a, b in [(10, 12), (12, 10), (10, 10)]:
+            await check(24, 35, a, b, fmt)
+        # Both small features are representable even in float32.
+        await check(1, 1e5, .0002, .0002001, fmt)
+        await check(.001, 1e5, .0009999, .0005, fmt)
+
+    for a, b in [(24-1e-11, 10), (10, 24-1e-11), (10, 10+1e-11)]:
+        await check(24, 35, a, b, "obj")
+        before = set(folder.iterdir())
+        rejected = await client.call_tool("sculta_coupling",
+            dict(outer=24, length=35, bore_a=a, bore_b=b, format="stl"))
+        assert rejected.isError and "OBJ" in str(rejected.content), rejected.content
+        assert set(folder.iterdir()) == before
+
+    before = set(folder.iterdir())
+    for a, b in [(24, 10), (10, 25)]:
+        rejected = await client.call_tool("sculta_coupling",
+            dict(outer=24, length=35, bore_a=a, bore_b=b))
+        assert rejected.isError and set(folder.iterdir()) == before
 
 
 async def check_flange_precision(client, invoke, folder):
