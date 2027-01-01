@@ -14,6 +14,59 @@ sys.stdout.reconfigure(errors="backslashreplace")
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def check_gltf_strips_and_fans(upload, convert):
+    a, b, c, d, center = (0,0,0), (2,0,0), (0,2,0), (2,2,0), (1,1,0)
+
+    def model(mode, vertices, indices=None, *, mirror=False):
+        data = b''.join(struct.pack('<3f', *v) for v in vertices)
+        primitive = dict(mode=mode, attributes=dict(POSITION=0))
+        views = [dict(buffer=0, byteLength=len(data))]
+        accessors = [dict(bufferView=0, componentType=5126, type='VEC3', count=len(vertices),
+                          min=[0,0,0], max=[2,2,0])]
+        if indices is not None:
+            primitive['indices'] = 1
+            views.append(dict(buffer=0, byteOffset=len(data), byteLength=len(indices)))
+            accessors.append(dict(bufferView=1, componentType=5121, type='SCALAR', count=len(indices)))
+            data += indices
+        buffer = dict(byteLength=len(data))
+        doc = dict(asset=dict(version='2.0'), buffers=[buffer], bufferViews=views, accessors=accessors,
+                   meshes=[dict(primitives=[primitive])], scenes=[dict(nodes=[0])], scene=0,
+                   nodes=[dict(mesh=0, scale=[-1 if mirror else 1, 1, 1])])
+        if indices is None:
+            buffer['uri'] = 'data:application/octet-stream;base64,' + base64.b64encode(data).decode()
+            return json.dumps(doc).encode()
+        header = json.dumps(doc).encode()
+        header += b' ' * (-len(header) % 4)
+        data += bytes(-len(data) % 4)
+        return (struct.pack('<4s4I', b'glTF', 2, 28+len(header)+len(data), len(header), 0x4e4f534a)
+                + header + struct.pack('<II', len(data), 0x004e4942) + data)
+
+    def check_faces(stl, faces):
+        assert struct.unpack_from('<I', stl, 80) == (len(faces),)
+        for i, (u, v, w) in enumerate(faces):
+            assert struct.unpack_from('<12f', stl, 84+50*i) == (0,0,1, *u, *v, *w), i
+
+    upload('strip.gltf', model(5, [a,b,c,d]), 'strip.gltf · 2 三角面')
+    check_faces(convert('stl'), [(a,b,c), (b,d,c)])
+    upload('mirror.glb', model(5, [d,c,b,a], bytes([3,2,1,0]), mirror=True), 'mirror.glb · 2 三角面')
+    check_faces(convert('stl'), [(a,c,(-2,0,0)), ((-2,0,0),c,(-2,2,0))])
+    upload('fan.gltf', model(6, [a,b,d,c]), 'fan.gltf · 2 三角面')
+    check_faces(convert('stl'), [(a,b,d), (a,d,c)])
+
+    # The fan center is index 4, including after the first 32,768 faces are uploaded.
+    ring = bytes([4]) + bytes([0,1,3,2])*8192 + bytes([0,1,3])
+    vertices = [a,b,c,d,center]
+    upload('fan.glb', model(6, vertices, ring), 'fan.glb · 32,770 三角面')
+    mesh = convert('stl')
+    check_faces(mesh, [(center,a,b), (center,b,d), (center,d,c), (center,c,a)]*8192
+                + [(center,a,b), (center,b,d)])
+    upload('lines.gltf', model(3, vertices), '仅支持静态 glTF 三角面')
+    upload('short.glb', model(5, vertices, bytes([1,2])), 'glTF 三角面不完整')
+    upload('incomplete.gltf', model(4, vertices), 'glTF 三角面不完整')
+    upload('bad.glb', model(6, vertices, ring[:-1]+bytes([5])), 'glTF 面索引超出范围')
+    assert convert('stl') == mesh
+
+
 def check_distant_fit(page, upload, convert):
     # Each endpoint is exact in float32, but all three midpoints round to
     # one of the ends. Cover both rounding directions and negative positions.
@@ -285,6 +338,7 @@ with TemporaryDirectory() as tmp, sync_playwright() as pw:
         upload('bad.obj', b'v 0 0 0\nf 1 2 3', '索引')
         upload('bad.stl', bytes(80), '不完整')
         check_distant_fit(page, upload, convert)
+        check_gltf_strips_and_fans(upload, convert)
         tri = struct.pack('<12fH', 0,0,1, 0,0,0, 1,0,0, 0,1,0, 0)
         large_mesh = bytes(80)+struct.pack('<I', 33000)+tri*33000
         upload('mesh.stl', large_mesh, '33,000 三角面')

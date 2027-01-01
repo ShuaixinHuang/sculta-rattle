@@ -189,14 +189,19 @@ function readMesh(){
           const flip=m[0]*(m[5]*m[10]-m[6]*m[9])-m[4]*(m[1]*m[10]-m[2]*m[9])+
                      m[8]*(m[1]*m[6]-m[2]*m[5])<0;
           for(const p of doc.meshes[node.mesh].primitives){
-            if((p.mode??4)!==4||p.targets)fail('仅支持静态 glTF 三角面');
+            const mode=p.mode??4;
+            if(![4,5,6].includes(mode)||p.targets)fail('仅支持静态 glTF 三角面');
             const pos=accessor(p.attributes.POSITION,true);
             const idx=p.indices===undefined?null:accessor(p.indices,false);
             const count=(idx??pos).count;
-            if(count%3)fail('glTF 三角面不完整');
-            for(let i=0;i<count;i+=3){
+            if(count<3||(mode===4&&count%3))fail('glTF 三角面不完整');
+            const step=mode===4?3:1;
+            for(let i=0;i+2<count;i+=step){
+              // Fans share the first vertex. Odd strip triangles reverse winding
+              // once, which cancels the winding correction for a mirrored node.
+              const first=mode===6?0:i, reverse=flip!==(mode===5&&i%2===1);
               for(let k=0;k<3;k++){
-                const j=i+(flip&&k?3-k:k), v=idx?idx.read(j):j;
+                const j=k===0?first:i+(reverse?3-k:k), v=idx?idx.read(j):j;
                 const x=pos.read(v),y=pos.read(v,1),z=pos.read(v,2);
                 vertex(m[0]*x+m[4]*y+m[8]*z+m[12],m[1]*x+m[5]*y+m[9]*z+m[13],
                        m[2]*x+m[6]*y+m[10]*z+m[14]);
