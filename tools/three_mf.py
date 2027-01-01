@@ -1,7 +1,7 @@
 """Single-solid 3MF Core interchange for Sculta MCP."""
 # SPDX-License-Identifier: GPL-3.0-or-later
 from array import array
-from decimal import Decimal, localcontext
+from decimal import Decimal, DecimalException, localcontext
 from io import BytesIO
 from string import ascii_lowercase, ascii_uppercase
 from time import localtime
@@ -149,12 +149,25 @@ def read_part(archive, name, limit, target=None):
         return parse(stream, parser=parser).getroot()
 
 
-def _read_points(model, transform):
-    """Resolve the build placement before rounding nearly cancelling sums."""
+def _decimal_fields(fields):
+    for token in fields:
+        # Decimal silently strips misplaced underscores that float rejects.
+        if "_" in token:
+            float(token)
+        yield Decimal(token)
+
+
+def _read_points(model, transform, unit):
+    """Convert XML coordinates and placement to millimeters before rounding."""
     coords = array("d")
+    convert = unit != "millimeter"
+    factor = Decimal(str(UNITS[unit]))
     if transform is None:
         for fields in model.batches():
-            coords.extend(map(float, fields))
+            if convert:
+                coords.extend(float(x*factor) for x in _decimal_fields(fields))
+            else:
+                coords.extend(map(float, fields))
         return np.frombuffer(coords, dtype=np.float64).reshape(-1, 3), False
 
     tokens = transform.split()
@@ -168,29 +181,39 @@ def _read_points(model, transform):
     if not sign or not np.isfinite(log_volume):
         raise ValueError("Invalid 3MF transform")
 
-    with localcontext() as ctx:
-        ctx.prec = 64
-        columns = []
-        for axis in range(3):
-            coeffs = [ctx.create_decimal(Decimal(token)) for token in tokens[axis::3]]
-            terms = [(j, value) for j, value in enumerate(coeffs[:3]) if value]
-            columns.append((terms, coeffs[3]))
-        for fields in model.batches():
-            source = np.fromiter(map(float, fields), np.float64).reshape(-1, 3)
-            with np.errstate(invalid="ignore", over="ignore"):
-                target = source @ linear
-                target += shift
-                scale = np.abs(source) @ np.abs(linear) + np.abs(shift)
-            # If cancellation loses a bit or more, recompute that coordinate
-            # from the XML numbers. Other shells cannot mask a local loss.
-            for axis, (terms, offset) in enumerate(columns):
-                affected = np.flatnonzero(np.abs(target[:, axis]) < scale[:, axis]*.5)
-                for i in affected.tolist():
+    # Scale all four coefficients, including the translation. Even a sum
+    # without cancellation can lose an edge if rounded in the source unit.
+    columns = []
+    for axis in range(3):
+        coeffs = [Decimal(token)*factor for token in tokens[axis::3]]
+        terms = [(j, value) for j, value in enumerate(coeffs[:3]) if value]
+        columns.append((terms, coeffs[3]))
+    for fields in model.batches():
+        if convert:
+            # Parse each XYZ triple once, even for rotations and shears.
+            values = _decimal_fields(fields)
+            for xyz in zip(values, values, values):
+                for terms, offset in columns:
                     value = offset
-                    for j, factor in terms:
-                        value += Decimal(fields[3*i+j])*factor
-                    target[i, axis] = float(value)
-            coords.frombytes(target.tobytes())
+                    for j, coefficient in terms:
+                        value += xyz[j]*coefficient
+                    coords.append(float(value))
+            continue
+        source = np.fromiter(map(float, fields), np.float64).reshape(-1, 3)
+        with np.errstate(invalid="ignore", over="ignore"):
+            target = source @ linear
+            target += shift
+            scale = np.abs(source) @ np.abs(linear) + np.abs(shift)
+        # Millimeter models only need decimal evaluation where cancellation
+        # loses a bit or more.
+        for axis, (terms, offset) in enumerate(columns):
+            affected = np.flatnonzero(np.abs(target[:, axis]) < scale[:, axis]*.5)
+            for i in affected.tolist():
+                value = offset
+                for j, coefficient in terms:
+                    value += Decimal(fields[3*i+j])*coefficient
+                target[i, axis] = float(value)
+        coords.frombytes(target.tobytes())
     return np.frombuffer(coords, dtype=np.float64).reshape(-1, 3), sign < 0
 
 
@@ -228,10 +251,13 @@ def unpack(path):
     unit = root.get("unit", "millimeter")
     if unit not in UNITS:
         raise ValueError("Unsupported 3MF unit")
-    p, mirrored = _read_points(model, items[0].get("transform"))
+    with localcontext() as ctx:
+        ctx.prec = 64
+        try:
+            p, mirrored = _read_points(model, items[0].get("transform"), unit)
+        except DecimalException as exc:
+            raise ValueError("Invalid 3MF coordinate or transform") from exc
     p, f = _compact(p, f)
     if mirrored:
         f = f[:, [0,2,1]]
-    if unit != "millimeter":
-        p *= UNITS[unit]
     return p, f, unit

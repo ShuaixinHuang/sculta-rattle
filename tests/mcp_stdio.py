@@ -918,10 +918,38 @@ async def exercise(folder):
             assert check["bounds_min"] == [-.1875, -1, -2] and check["bounds_max"] == [0, 1, 2]
             assert check["volume"] == 1.5
         assert far_file.read_bytes() == before
+        # The XML positions describe adjacent float64 millimeter planes.
+        # Rounding in source units first used to double the width or erase it.
+        for unit, lo, hi, start, one_mm in [
+            ("centimeter", "80000000000000.0375", "80000000000000.05", 8e14+.375, .1),
+            ("micron", "800000000000002625", "800000000000002750", 8e14+2.625, 1000),
+        ]:
+            model = ElementTree.fromstring(entries[mesh])
+            model.set("unit", unit)
+            for v in model.findall(".//{*}vertex"):
+                v.set("x", hi if float(v.get("x")) > 0 else lo)
+                for axis in "yz":
+                    v.set(axis, str(one_mm if float(v.get(axis)) > 0 else -one_mm))
+            name = unit + "-offset.3mf"
+            modified(name, entries[mesh], ElementTree.tostring(model))
+            result = (await invoke("3mf", filename=name, format="obj")).structuredContent
+            saved = await inspect(Path(result["path"]).name)
+            assert result["source_unit"] == unit and result["unit"] == "millimeter"
+            assert saved["solid_check_passed"] and saved["bounds_min"] == [start, -1, -1]
+            assert saved["dimensions_xyz"] == [.125, 2, 2] and saved["volume"] == .5
+            before = set(folder.iterdir())
+            rejected = await client.call_tool("sculta_3mf", dict(filename=name, format="stl"))
+            assert rejected.isError and "STL precision" in str(rejected.content)
+            assert set(folder.iterdir()) == before
         modified("singular.3mf", b'<item objectid="1"',
                  b'<item objectid="1" transform="0 0 0 0 1 0 0 0 1 0 0 0"')
         modified("oversized.3mf", b'<item objectid="1"',
                  b'<item objectid="1" transform="1e14 0 0 0 1e14 0 0 0 1e14 0 0 0"')
+        # One X plane lands exactly on the limit, the other one ULP beyond it.
+        over = ElementTree.fromstring(cm_mesh)
+        for v in over.findall(".//{*}vertex"):
+            v.set("x", "100000000000000.0125" if float(v.get("x")) > 0 else "100000000000000")
+        modified("oversized-unit.3mf", entries[mesh], ElementTree.tostring(over))
         modified("invalid.3mf", b'<triangle v1="', b'<triangle v1="99999')
         # Each malformed document still contains the complete original solid.
         # Reject ambiguous structure before the importer can silently flatten it.
@@ -932,6 +960,8 @@ async def exercise(folder):
         before = set(folder.iterdir())
         for fmt in ("obj", "stl"):
             assert (await client.call_tool("sculta_3mf", dict(filename="oversized.3mf", format=fmt))).isError
+            rejected = await client.call_tool("sculta_3mf", dict(filename="oversized-unit.3mf", format=fmt))
+            assert rejected.isError and "excessive 3MF coordinates" in str(rejected.content)
         for name in ("invalid.3mf", "singular.3mf", "../cm.3mf", "components.3mf",
                      "meshes.3mf", "vertices.3mf", "triangles.3mf"):
             assert (await client.call_tool("sculta_3mf", dict(filename=name, format="obj"))).isError

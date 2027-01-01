@@ -300,7 +300,7 @@ Coordinates are local to the lower-left bottom corner. Add `origin_mm` to local 
 
 导入器查找 3MF 包内的根关系文件和模型文件时，忽略 ASCII 字母的大小写。若同一路径匹配多个文件，导入会停止。请删除重复项或修正包内路径后再试。
 
-导入时先应用构建项的变换，再将模型单位换算为毫米。如果缩放或旋转后的大坐标与平移量相互抵消，导入器会用 XML 中的原始十进制数重新计算受影响的坐标。镜像变换会反转三角面的顶点顺序，保持外法向。最终坐标仍受 OBJ 双精度或二进制 STL 单精度的限制。
+导入非毫米模型时，导入器用 XML 中的十进制数计算构建项变换和单位换算，再将毫米坐标转为双精度浮点数。对于毫米模型，如果缩放或旋转后的大坐标与平移量相互抵消，导入器也会用原始十进制数重新计算受影响的坐标。镜像变换会反转三角面的顶点顺序，保持外法向。如果二进制 STL 的单精度坐标无法区分相邻顶点，请选择双精度 OBJ。
 
 ```json
 {"filename":"housing.obj","format":"3mf"}
@@ -314,7 +314,7 @@ Run `.venv/bin/python -m pip install -r tools/requirements-mcp.txt` and restart 
 
 The importer ignores ASCII case when locating the root relationships and model files inside a 3MF package. If either path matches multiple files, remove duplicate entries or correct the paths before retrying.
 
-Sculta applies the build item transform before converting to millimeters. When large terms cancel, it recomputes affected coordinates from the original XML decimals. A reflection reverses triangle winding to keep normals pointing outward. Final coordinates still need to fit the precision of the output format, float64 for Sculta OBJ or float32 for binary STL.
+For models in other units, Sculta applies the build item transform and converts to millimeters using the original XML decimals before rounding to float64. For millimeter models, it recomputes affected coordinates from the original decimals when large terms cancel. A reflection reverses triangle winding to keep normals pointing outward. Choose OBJ (float64) if binary STL (float32) cannot distinguish adjacent vertices.
 
 One Core mesh object and one build item, up to 100,000 triangles, 16 MiB input and 16 MiB model XML. Geometry only. Components, required extensions, colors and slicer settings are outside this workflow. Check scale and orientation in your slicer. The offline viewer can open the converted OBJ or STL.
 
