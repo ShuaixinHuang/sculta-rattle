@@ -1,4 +1,4 @@
-"""Benchmark OBJ parsing on Sculta triangles and grouped CLI quads after make."""
+"""Benchmark plain, textured and relative OBJ indices after make."""
 # SPDX-License-Identifier: GPL-3.0-or-later
 import argparse
 from io import BytesIO
@@ -12,7 +12,7 @@ from time import perf_counter
 import tracemalloc
 
 SERVER = Path(__file__).resolve().parents[1] / "tools" / "sculta_mcp.py"
-CASES = {"sphere": 259200, "torus": 262144}
+CASES = {"sphere": 259200, "torus": 262144, "textured": 131072, "relative": 131072}
 
 
 def fixtures(folder):
@@ -25,6 +25,25 @@ def fixtures(folder):
     (folder / "sphere.obj").write_bytes(mcp.encode_mesh("obj", mesh.vert_properties[:, :3], faces))
     data = subprocess.check_output([str(mcp.CLI), "torus", "8", "2", "512", "256"])
     (folder / "torus.obj").write_bytes(data)
+
+    # Use the same unit sphere in both external OBJ layouts. Its positions
+    # are also vertex normals. Project XY to the unit square for texture UVs.
+    mesh = mcp.md.Manifold.sphere(1, 512).to_mesh64()
+    points = mesh.vert_properties[:, :3].tolist()
+    faces = mesh.tri_verts.tolist()
+    for name in ("textured", "relative"):
+        path = folder / f"{name}.obj"
+        with path.open("w", encoding="ascii", newline="\n") as stream:
+            stream.writelines(f"v {x} {y} {z}\n" for x, y, z in points)
+            if name == "textured":
+                stream.writelines(f"vt {(x+1)/2:.6f} {(y+1)/2:.6f}\n" for x, y, _ in points)
+                stream.writelines(f"vn {x:.8f} {y:.8f} {z:.8f}\n" for x, y, z in points)
+                refs = [f"{i}/{i}/{i}" for i in range(1, len(points)+1)]
+            else:
+                refs = [str(i) for i in range(-len(points), 0)]
+            stream.writelines(f"f {refs[a]} {refs[b]} {refs[c]}\n" for a, b, c in faces)
+        if path.stat().st_size > 16*1024**2:
+            raise ValueError("OBJ fixture exceeds the import limit")
 
 
 def worker(server, folder):
@@ -69,13 +88,15 @@ def benchmark(folder, baseline):
             print(label, server, flush=True)
             subprocess.run([sys.executable, __file__, "--worker", output,
                             "--server", server.resolve()], check=True)
+            if (output / "textured.npy").read_bytes() != (output / "relative.npy").read_bytes():
+                raise ValueError(f"{label}: equivalent OBJ index layouts produced different geometry")
     if baseline:
         for name in CASES:
             before = folder / "baseline" / f"{name}.npy"
             after = folder / "current" / f"{name}.npy"
             if before.read_bytes() != after.read_bytes():
                 raise ValueError(f"{name} import differs between versions")
-        print("Identical vertex and triangle arrays for both fixtures")
+        print("Identical vertex and triangle arrays for all fixtures")
 
 
 if __name__ == "__main__":
