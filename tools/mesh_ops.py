@@ -40,12 +40,52 @@ def measurement_origin(lo, hi):
     return np.where(np.abs(nearest) >= hi - lo, nearest, 0.)
 
 
+def _scaled_integers(values):
+    # Binary floating-point denominators are powers of two. The largest
+    # denominator is a common scale, even for widely separated coordinates.
+    ratios = [float(x).as_integer_ratio() for x in values]
+    scale = max(q for _, q in ratios)
+    return [p*(scale//q) for p, q in ratios], scale
+
+
+def face_normals(a, b, c):
+    """Compute unnormalized normals without losing thin triangles to cancellation."""
+    u, v = (b-a).T, (c-a).T
+    normals = np.empty((len(a), 3), dtype=np.float64)
+    axes = ((0, 1, 2), (1, 2, 0), (2, 0, 1))
+    left = [u[j]*v[k] for _, j, k in axes]
+    for i, j, k in axes:
+        np.subtract(left[i], u[k]*v[j], out=normals[:, i])
+
+    # Losing 20 bits leaves about ten decimal digits. Compare against
+    # the whole normal so a zero component on a broad face stays cheap.
+    nx, ny, nz = normals.T
+    ratio = 2.**20
+    limit = np.maximum(np.maximum(np.abs(nx), np.abs(ny)), np.abs(nz))*ratio
+    for i, j, k in axes:
+        rows = np.flatnonzero(np.abs(left[i]) > limit)
+        if not len(rows):
+            continue
+        # Subtracting a distant first corner can round two edges together.
+        # Use (b-a) x (c-b) instead, then resolve any remaining cancellation
+        # with the original coordinates before rounding the determinant.
+        p = u[j][rows]*(c[rows, k]-b[rows, k])
+        q = u[k][rows]*(c[rows, j]-b[rows, j])
+        det = p-q
+        normals[rows, i] = det
+        for row in rows[np.abs(det)*ratio < np.abs(p)]:
+            (x, y, x1, y1, x2, y2), scale = _scaled_integers((
+                a[row, j], a[row, k], b[row, j], b[row, k], c[row, j], c[row, k]))
+            normals[row, i] = ((x1-x)*(y2-y) - (y1-y)*(x2-x)) / (scale*scale)
+    return normals
+
+
 def triangle_normals(points, triangles):
     """Yield unnormalized face normals in bounded batches, preserving face order."""
     for start in range(0, len(triangles), 32768):
         chunk = triangles[start:start+32768]
         a, b, c = (points[chunk[:, i]] for i in range(3))
-        yield np.cross(b-a, c-a)
+        yield face_normals(a, b, c)
 
 
 def _row_groups(rows):
@@ -122,16 +162,41 @@ def _fix_closed_winding(mesh):
     mesh.faces = faces
 
 
-def _volume_terms(mesh):
-    from trimesh.triangles import cross
-
-    # Keep Trimesh's edge convention without caching every triangle and
-    # cross product. Use one nearby origin and one sum across all batches.
-    origin = measurement_origin(*mesh.bounds)
-    points, faces = np.asarray(mesh.vertices), np.asarray(mesh.faces)
+def _exact_volume(points, faces):
+    """Accumulate signed tetrahedron determinants before rounding once."""
+    total, scale = 0, 1
     for start in range(0, len(faces), _FACE_BATCH):
-        xyz = points[faces[start:start+_FACE_BATCH]]
-        yield from np.einsum("ij,ij->i", xyz[:, 0] - origin, cross(xyz))
+        corners = points[faces[start:start+_FACE_BATCH]].reshape(-1, 9)
+        for row in corners.tolist():
+            (x, y, z, a, b, c, p, q, r), d = _scaled_integers(row)
+            if d > scale:
+                total *= (d//scale)**3
+                scale = d
+            det = x*(b*r-c*q) + y*(c*p-a*r) + z*(a*q-b*p)
+            total += det*(scale//d)**3
+    return total / (6*scale**3)
+
+
+def signed_volume(points, faces, origin=None):
+    """Measure a closed shell, retrying severe cancellation with integer arithmetic."""
+    partials = []
+    magnitude = 0.
+    for start in range(0, len(faces), _FACE_BATCH):
+        a, b, c = points[faces[start:start+_FACE_BATCH]].transpose(1, 0, 2)
+        u, v = b-a, c-a
+        if origin is not None:
+            a = a-origin
+        terms = np.einsum("ij,ij->i", a, np.cross(u, v))
+        partials.append(math.fsum(terms.tolist()))
+        # Bound the six absolute products in a dot (u cross v) using
+        # 2|xy| <= x²+y². Small faces on a large thin shell need not
+        # pay for an exact sum just because the bounding box is large.
+        edge_squares = np.einsum("ij,ij->", u, u) + np.einsum("ij,ij->", v, v)
+        magnitude += np.abs(a).max() * edge_squares
+    total = math.fsum(partials)
+    if abs(total)*1e-9 > 16*math.ulp(1.)*magnitude:
+        return total / 6
+    return _exact_volume(points, faces)
 
 
 def repair_mesh(points, triangles, fill):
@@ -160,8 +225,8 @@ def repair_mesh(points, triangles, fill):
     if np.any(labels != labels[0]):
         raise ValueError("Repair one connected shell at a time to preserve internal cavities. "
                          "Shells touching only at a vertex are separate.")
-    # Each dot product is six times a signed tetrahedron volume.
-    if math.fsum(_volume_terms(mesh)) < 0:
+    origin = measurement_origin(*mesh.bounds)
+    if signed_volume(np.asarray(mesh.vertices), np.asarray(mesh.faces), origin) < 0:
         mesh.invert()
     return np.asarray(mesh.vertices), np.asarray(mesh.faces), len(mesh.faces)-before
 

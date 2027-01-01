@@ -423,6 +423,31 @@ class MeshRepairTest(unittest.TestCase):
 
 
 class InspectionGeometryTest(unittest.TestCase):
+    def test_small_projected_areas_are_independent_of_first_corner(self):
+        # n*n and (n-1)*(n+1) round to the same float. The two nonzero
+        # components of the exact cross product have opposite signs.
+        n = 2**27
+        points = np.array([[0., 0, 0], [n, n-1, n], [n+1, n, n+1]])
+        faces = np.array([[0, 1, 2], [1, 2, 0], [2, 0, 1]])
+        for axis in range(3):
+            xyz = np.roll(points, axis, axis=1)
+            expected = np.tile(np.roll([-1., 0, 1], axis), (3, 1))
+            for order, sign in ((faces, 1), (faces[:, ::-1], -1)):
+                normals, = mesh_ops.triangle_normals(xyz, order)
+                np.testing.assert_array_equal(normals, expected*sign)
+                report = mcp.inspect_mesh("narrow.obj", xyz, order)
+                self.assertEqual(report.degenerate_triangles, 0)
+                self.assertAlmostEqual(report.surface_area, 3*2**.5/2)
+
+        # Exactly on y=3x. Subtraction at the distant endpoint previously
+        # invented a triangle with area 2**28 instead of identifying a line.
+        x = np.array([2.**40, 0., 65*2.**-20])
+        line = np.column_stack((x, 3*x, np.zeros(3)))
+        report = mcp.inspect_mesh("line.obj", line, faces)
+        self.assertEqual((report.degenerate_triangles, report.surface_area), (3, 0.))
+        with self.assertRaisesRegex(ValueError, "Degenerate"):
+            mcp.check_triangle_areas(line, faces[:1])
+
     def test_section_area_limit_applies_to_each_hole(self):
         outer = np.array([[0,0], [1024,0], [1024,1024], [0,1024]], dtype=float)
         # Both widths lose 0.0625 on export. Only the narrower hole
@@ -476,6 +501,22 @@ class InspectionGeometryTest(unittest.TestCase):
         solid, volume = mcp.validate_mesh_with_volume(points, triangles)
         self.assertAlmostEqual(volume, 120, places=10)
         self.assertEqual(tuple(solid.bounding_box()), (-1e12-2,)*3 + (1e12+2,)*3)
+
+    def test_thin_shell_keeps_the_sign_of_its_cavity(self):
+        # A smaller copy lies inside the tetrahedron. Subtracting its
+        # volume must survive both a change of coordinate scale and winding.
+        far, short = 2.**30, 2.**-24
+        outer = np.array([[far, far, 0], [0., 0, 0], [short, 0, 0], [0, 0, 1]])
+        inner = outer/16 + [far/1024 + short/4, far/1024, .25]
+        points = np.vstack((outer, inner))
+        faces = np.array([[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]])
+        triangles = np.vstack((faces, faces[:, ::-1]+4))
+        expected = far*short*(1-1/16**3)/6
+        for order in (triangles, triangles[::-1]):
+            report = mcp.inspect_mesh("cavity.obj", points, order)
+            self.assertEqual(report.volume, expected)
+            with patch.object(mesh_ops, "_FACE_BATCH", 3):
+                self.assertEqual(mesh_ops.signed_volume(points, order), expected)
 
     def test_small_area_and_true_degeneracy(self):
         # The cross product is representable, but squaring its components
@@ -853,6 +894,32 @@ class InspectionCacheTest(unittest.TestCase):
                     else:
                         np.testing.assert_array_equal(unit, expected)
                         np.testing.assert_array_equal(faces, indices)
+
+    def test_thin_tetrahedron_inspection_and_repair(self):
+        # All coordinates are exact in both OBJ and STL. A long edge can
+        # obscure the short base in both a face normal and the volume sum.
+        far, short = 2.**40, 2.**-15
+        points = np.array([[far, far, 0], [0., 0, 0], [short, 0, 0], [0, 0, 1]])
+        faces = np.array([[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]])
+        volume = far*short / 6
+        slant = (far**2 + (far-short)**2 + (far*short)**2)**.5
+        area = (far*short + 2**.5*far + slant + short)/2
+        for shift in range(3):
+            order = np.roll(faces, shift, axis=1)
+            for reverse in (False, True):
+                shell = order[:, ::-1] if reverse else order
+                self.file.write_bytes(mcp.encode_mesh("obj", points, shell))
+                report = mcp.sculta_inspect(self.file.name)
+                self.assertEqual(report.degenerate_triangles, 0)
+                self.assertEqual(report.volume, None if reverse else volume)
+                np.testing.assert_allclose(report.surface_area, area, rtol=1e-14)
+                for fmt in ("obj", "stl"):
+                    repaired = mcp.sculta_repair(self.file.name, format=fmt)
+                    self.assertEqual((repaired.triangles, repaired.added_patch_triangles), (4, 0))
+                    self.assertEqual(repaired.volume, volume)
+                    saved = mcp.sculta_inspect(Path(repaired.path).name)
+                    self.assertEqual(saved.volume, volume)
+                    np.testing.assert_allclose(saved.surface_area, area, rtol=1e-14)
 
     def test_repair_orientation_at_large_offsets(self):
         # These edges are exactly one coordinate step along X. Summing signed

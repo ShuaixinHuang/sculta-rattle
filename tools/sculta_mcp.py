@@ -5,8 +5,8 @@ import numpy as np
 import base64
 import json
 from mcp.types import CallToolResult, TextContent, ImageContent
-from mesh_ops import (arrays, measurement_origin, render_views, repair_mesh, simplify_mesh,
-                      triangle_normals, write_obj_mesh)
+from mesh_ops import (arrays, face_normals, measurement_origin, render_views, repair_mesh,
+                      signed_volume, simplify_mesh, triangle_normals, write_obj_mesh)
 from mesh_transform import transform_model
 from section_export import section_bytes, slice_mesh
 from assembly_motion import sweep
@@ -143,7 +143,7 @@ def binary_stl(vertices, faces, count, *, rounded=None):
         batch = slice(start, start + batch_size)
         corners = points[faces[batch]]
         a, b, c = corners.transpose(1, 0, 2)
-        normals = np.cross(b-a, c-a)
+        normals = face_normals(a, b, c)
         lengths = np.linalg.norm(normals, axis=1)
         shortest = lengths.min()
         if shortest == 0:
@@ -154,7 +154,7 @@ def binary_stl(vertices, faces, count, *, rounded=None):
             # cannot turn 90 degrees, so only recheck the remaining faces.
             check = lengths <= normal_error
             u, v, w = original[faces[batch][check]].transpose(1, 0, 2)
-            before = np.cross(v-u, w-u)
+            before = face_normals(u, v, w)
             if np.any(np.einsum("ij,ij->i", before, normals[check]) <= 0):
                 raise _STLOrientationError("Triangle loses its orientation at STL precision. "
                                            "Move closer to the origin or use OBJ.")
@@ -1004,6 +1004,14 @@ def _local_solid(solid):
     return solid.translate((-origin).tolist()) if origin.any() else solid
 
 
+def _volume_may_cancel(solid, volume):
+    # One bounding-box volume ULP per triangle estimates when roundoff
+    # could affect nine significant digits of the signed volume.
+    x0, y0, z0, x1, y1, z1 = solid.bounding_box()
+    box_volume = (x1-x0) * (y1-y0) * (z1-z0)
+    return solid.num_tri() * math.ulp(box_volume) > 1e-9 * abs(volume)
+
+
 def check_solid(solid):
     """Validate a solid and return its signed volume without moving the model."""
     if solid.status() != md.Error.NoError or solid.is_empty():
@@ -1015,16 +1023,18 @@ def check_solid(solid):
     # from transforms and leaving the original solid in place for later steps.
     local = _local_solid(solid)
     volume = local.volume()
-    # Distant pieces can still lose their volume to cancellation about a
-    # shared origin. Use one bounding-box volume ULP per triangle as a cheap
-    # estimate of when roundoff could affect nine significant digits.
-    x0, y0, z0, x1, y1, z1 = local.bounding_box()
-    box_volume = (x1-x0) * (y1-y0) * (z1-z0)
-    if count * math.ulp(box_volume) > 1e-9 * abs(volume):
-        parts = local.decompose()
-        if len(parts) > 1:
-            # A separately returned inner shell must subtract its volume.
-            volume = math.fsum(_local_solid(part).volume() for part in parts)
+    if _volume_may_cancel(local, volume):
+        # Recenter distant pieces separately, preserving the sign of cavities.
+        # A single thin shell can still lose volume within a face determinant.
+        volumes = []
+        for part in local.decompose():
+            piece = _local_solid(part)
+            value = piece.volume()
+            if _volume_may_cancel(piece, value):
+                mesh = piece.to_mesh64()
+                value = signed_volume(mesh.vert_properties[:, :3], mesh.tri_verts)
+            volumes.append(value)
+        volume = math.fsum(volumes)
     if not math.isfinite(volume) or volume <= 0:
         raise ValueError("Check winding or volume")
     return volume
