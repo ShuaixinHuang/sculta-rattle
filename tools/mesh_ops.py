@@ -6,6 +6,7 @@ import numpy as np
 from PIL import Image, ImageDraw
 
 _FACE_BATCH = 8192
+_PIXEL_BATCH = 65536
 
 
 def arrays(vertices, faces, limit=100000):
@@ -188,6 +189,32 @@ def simplify_mesh(points, triangles, target, *, bounds):
     return p, f
 
 
+def _scan_offsets(screen, mins, widths):
+    """Find the left edge of a narrow strip parallel to the longest Y span."""
+    # A shortened scan includes at least one pixel plus two for rounding.
+    if widths.max() < 3:
+        return None
+    # Recover the right edge just for this batch instead of storing another
+    # per-face array for the whole mesh.
+    a, b, c = screen[:, :, 0].T
+    right = np.maximum(np.maximum(a, b), c)
+    limits = np.floor(right).astype(np.int32) + 1 - mins[:, 0] - widths
+    ids = np.flatnonzero(limits)
+    if not len(ids):
+        return None
+    xy = screen[ids, :, :2]
+    x, y = xy.transpose(2, 0, 1)
+    rows = np.arange(len(ids))
+    dx, dy = (xy[rows, y.argmax(axis=1)] - xy[rows, y.argmin(axis=1)]).T
+    slope = dx/dy
+    # At the first pixel row, the leftmost of the three parallel lines
+    # through the corners bounds the entire triangle from the left.
+    left = np.min(x - (y-mins[ids, 1, None])*slope[:, None], axis=1)
+    offsets = np.zeros((2, len(screen)))
+    offsets[:, ids] = left-mins[ids, 0], slope
+    return offsets, limits
+
+
 def rasterize(screen, colors, mins, ranges, depth, pixels):
     """Visit nondegenerate projections in face order with bounded scratch arrays."""
     a, b, c = screen.transpose(1, 0, 2)
@@ -195,18 +222,30 @@ def rasterize(screen, colors, mins, ranges, depth, pixels):
     bx, by, bz = (b-a).T
     cx, cy, cz = (c-a).T
     det = bx*cy-by*cx
+    scan = _scan_offsets(screen, mins, ranges[:, 0])
     counts = ranges[:, 0]*ranges[:, 1]
-    ends = np.cumsum(counts, dtype=np.int64)
+    # The whole view has already passed the 80-million-pixel budget.
+    ends = np.cumsum(counts, dtype=np.int32)
     starts = ends - counts
     zbuf = depth.ravel()
     rgb = pixels.reshape(-1, 3)
-    for start in range(0, int(ends[-1]), 65536):
-        index = np.arange(start, min(start+65536, ends[-1]))
-        face = np.searchsorted(ends, index, side="right")
+    total = int(ends[-1])
+    for start in range(0, total, _PIXEL_BATCH):
+        index = np.arange(start, min(start+_PIXEL_BATCH, total), dtype=np.int32)
+        # Expand small faces directly when all their pixels fit in one batch.
+        if total <= _PIXEL_BATCH:
+            face = np.repeat(np.arange(len(counts)), counts)
+        else:
+            face = np.searchsorted(ends, index, side="right")
         width = ranges[face, 0]
         local = index - starts[face]
         col = mins[face, 0] + local % width
-        row = mins[face, 1] + local // width
+        row = local // width
+        if scan is not None:
+            offsets, limits = scan
+            shift = (offsets[0, face] + offsets[1, face]*row).astype(np.int32)
+            col += np.clip(shift, 0, limits[face])
+        row += mins[face, 1]
         x, y = col-ax[face], row-ay[face]
         denom = det[face]
         u = (x*cy[face]-y*cx[face])/denom
@@ -254,8 +293,17 @@ def _pixel_bounds(vertices, triangles):
             ranges[batch, axis] = hi - lo + 1
         # An edge-on face can span a large diagonal box but cover no pixels.
         # Apply the rasterizer's projected area cutoff before counting work.
-        det = (bx-ax)*(cy-ay) - (by-ay)*(cx-ax)
-        ranges[batch, 0] *= np.abs(det) >= 1e-10
+        area2 = np.abs((bx-ax)*(cy-ay) - (by-ay)*(cx-ax))
+        width, height = ranges[batch].T
+        width *= area2 >= 1e-10
+        if width.max() < 8:
+            continue
+        # A strip parallel to the edge spanning Y needs horizontal width
+        # area2 / Y span. The pixel rows span at most the true height.
+        # Pad both ends for rounding and only slide if it saves half the work.
+        narrow = (width >= 8) & (height >= 2) & (area2 <= (width//2-2)*(height-1))
+        if narrow.any():
+            width[narrow] = np.ceil(area2[narrow]/(height[narrow]-1)) + 2
     counts = ranges[:, 0] * ranges[:, 1]
     if counts.sum(dtype=np.int64) > 80000000:
         raise ValueError("Excessive overlap. Reduce view_size or simplify first.")

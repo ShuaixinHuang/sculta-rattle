@@ -15,7 +15,7 @@ import numpy as np
 from defusedxml.common import DTDForbidden
 from PIL import Image
 
-from preview_bench import diagonal_box
+from preview_bench import diagonal_box, slanted_box
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 import mesh_ops
@@ -532,12 +532,51 @@ class InspectionGeometryTest(unittest.TestCase):
         expected = mcp.render_views(*diagonal_box(1), 384)
         self.assertEqual(mcp.render_views(*diagonal_box(512), 384), expected)
 
+    def test_preview_narrow_scans_match_full_rectangles(self):
+        # Opposite slopes, an almost horizontal edge and a wide background.
+        # The first two faces share pixels on exact integer boundaries.
+        screen = np.array([
+            [[2, 2, 1], [61, 61, 1], [22, 27, 1]],
+            [[2, 60, 1], [60, 2, 1], [32, 27.25, 1]],
+            [[3, 7, 2], [61, 8, 2], [31, 7.5, 3]],
+            [[1, 1, 0], [62, 1, 0], [32, 62, 0]],
+        ], dtype=float)
+        colors = np.arange(1, 13, dtype=np.uint8).reshape(-1, 3)
+        for order in ((0, 1, 2), (2, 0, 1), (1, 0, 2)):
+            vertices = screen[:, order].reshape(-1, 3)
+            faces = np.arange(len(vertices)).reshape(-1, 3)
+            mins, ranges, active = mesh_ops._pixel_bounds(vertices, faces)
+            boxes = np.floor(screen[:, :, :2].max(axis=1)).astype(np.int32) - mins + 1
+            np.testing.assert_array_equal(active, np.arange(4))
+            self.assertTrue(np.all(ranges[:3, 0] < boxes[:3, 0]))
+            np.testing.assert_array_equal(ranges[3], boxes[3])
+
+            def draw(bounds):
+                depth = np.full((64, 64), -np.inf)
+                pixels = np.zeros((64, 64, 3), dtype=np.uint8)
+                mesh_ops.rasterize(vertices[faces], colors, mins, bounds, depth, pixels)
+                return depth, pixels
+
+            reference = draw(boxes)
+            # Split rows and depth ties across pixel batches.
+            with patch.object(mesh_ops, "_PIXEL_BATCH", 127):
+                actual = draw(ranges)
+            for layer, expected in zip(actual, reference):
+                np.testing.assert_array_equal(layer, expected)
+
     def test_preview_projected_area_cutoff_keeps_both_windings(self):
         below = np.nextafter(1e-10, 0.)
         points = np.array([[0,0,0], [1,0,0], [0,below,0], [0,1e-10,0]])
         faces = np.array([[0,1,2], [0,1,3], [0,3,1]])
         _, _, active = mesh_ops._pixel_bounds(points, faces)
         np.testing.assert_array_equal(active, [1, 2])
+
+    def test_preview_narrow_scans_still_count_towards_budget(self):
+        # Even three candidate pixels per row exceed the cap across batches.
+        points = np.array([[1., 1., 0.], [750., 750., 0.], [301., 300.5, 0.]])
+        faces = np.tile([0, 1, 2], (40000, 1))
+        with self.assertRaisesRegex(ValueError, "Excessive overlap"):
+            mesh_ops._pixel_bounds(points, faces)
 
     @patch.object(mesh_ops, "_FACE_BATCH", 128)
     def test_preview_checks_whole_view_budget_before_rasterizing(self):
@@ -591,6 +630,23 @@ class InspectionCacheTest(unittest.TestCase):
         self.addCleanup(output.stop)
         mcp._inspections.clear()
         self.addCleanup(mcp._inspections.clear)
+
+    def test_preview_subdivided_slanted_walls(self):
+        from base64 import b64decode
+
+        # At the default resolution the top-view boxes alone span over
+        # 105 million pixels. Subdivision leaves the visible solid unchanged.
+        points, faces = slanted_box(512)
+        expected = mcp.render_views(*slanted_box(1), 384)
+        for fmt in ("obj", "stl"):
+            path = self.file.with_suffix("."+fmt)
+            path.write_bytes(mcp.encode_mesh(fmt, points, faces))
+            result = mcp.sculta_render(path.name, expected_xyz=(102, 103.25, 10))
+            self.assertTrue(result.structuredContent["solid_check_passed"])
+            self.assertTrue(result.structuredContent["dimensions_match"])
+            self.assertEqual(result.structuredContent["triangles"], 4100)
+            self.assertEqual(Path(result.content[0].text).read_bytes(), expected)
+            self.assertEqual(b64decode(result.content[1].data), expected)
 
     def test_import_and_export_at_coordinate_limit(self):
         side = 0.125
