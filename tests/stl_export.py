@@ -90,6 +90,29 @@ class STLExportTest(unittest.TestCase):
             with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, "precision"):
                 mcp.stl_points(invalid)
 
+    def test_distinct_coordinates_with_the_same_sort_key(self):
+        # This XY bit pattern cancels the mixed bits of Z=-1, giving the
+        # same 64-bit key as the origin. Only the full triples decide equality.
+        xy = np.array([0x42B837D1B5800000], dtype=np.uint64).view(np.float32)
+        points = np.array([[0., -0., 0.], [*xy, -1.], [0., 1., 0.]], dtype=np.float32)
+        points.setflags(write=False)
+        self.assertEqual(mcp.stl_points(points).tobytes(), points.astype(np.float64).tobytes())
+        for repeated in ([0., 0., -0.], [*xy, -1.]):
+            with self.assertRaisesRegex(ValueError, "precision"):
+                mcp.stl_points(np.vstack((points, repeated)))
+
+    def test_large_grid_with_an_isolated_rounding_collision(self):
+        # Many vertices share two coordinates. Keep adjacent float32 values
+        # distinct, then introduce just one duplicate across the entire grid.
+        points = np.indices((129, 129, 2), dtype=np.float64).reshape(3, -1).T
+        points[:, 2] += 2**23
+        rounded = mcp.stl_points(points)
+        self.assertTrue(rounded.flags.c_contiguous)
+        np.testing.assert_array_equal(rounded, points)
+        points[-1] = points[0] + [0, 0, .25]
+        with self.assertRaisesRegex(ValueError, "precision"):
+            mcp.stl_points(points)
+
     def test_collinear_only_after_rounding(self):
         points = [(0, 0, 0), (1, 1, 0), (2, 2.00000001, 0)]
         with self.assertRaisesRegex(ValueError, "Degenerate"):

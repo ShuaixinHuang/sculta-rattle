@@ -67,17 +67,34 @@ class ModelResult(BaseModel):
 _STL_RECORD = np.dtype([("normal", "<f4", 3), ("corners", "<f4", (3, 3)), ("attribute", "<u2")])
 
 
+def _stl_vertices_distinct(xyz):
+    """Check finite float32 triples without changing the signs of exported zeros."""
+    if len(xyz) < 2:
+        return True
+    normalized = xyz.copy()
+    normalized[normalized == 0] = 0
+    # Pack X and Y, then mix Z into both halves of a single sortable integer.
+    # Distinct keys prove the triples differ. A repeated key is inconclusive,
+    # so compare all 12 bytes before rejecting any export.
+    xy = normalized[:, :2].view(np.uint64)[:, 0]
+    z = normalized[:, 2].view(np.uint32)
+    keys = np.multiply(z, np.uint64(0x9E3779B97F4A7C15), dtype=np.uint64)
+    keys ^= xy
+    keys.sort()
+    if not np.any(keys[1:] == keys[:-1]):
+        return True
+    del keys
+    return len(np.unique(normalized.view("V12"))) == len(xyz)
+
+
 def stl_points(vertices):
     # STL has no indices. Its float32 coordinates must distinguish each vertex.
     with np.errstate(over="ignore"):
-        xyz = np.array(vertices, dtype=np.float32, order="C", copy=True)
-    points = xyz.astype(np.float64)
-    # Compare 12-byte keys as in read_stl. Normalize signed zeros only in
-    # the scratch copy so the serialized positions keep their original bits.
-    xyz[xyz == 0] = 0
-    if not np.isfinite(xyz).all() or len(np.unique(xyz.view("V12"))) != len(points):
+        xyz = np.asarray(vertices, dtype=np.float32, order="C")
+    if not np.isfinite(xyz).all() or not _stl_vertices_distinct(xyz):
         raise ValueError("STL precision loses vertex coordinates. Move closer to origin or use OBJ.")
-    return points
+    # Allocate the working float64 positions after releasing the sort buffers.
+    return xyz.astype(np.float64)
 
 
 class _STLOrientationError(ValueError):
