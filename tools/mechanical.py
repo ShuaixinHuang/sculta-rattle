@@ -114,6 +114,51 @@ def coupling(outer, length, bore_a, bore_b):
     return md.Manifold(md.Mesh64(points, faces))
 
 
+def _hex_nut(outer, diameter, length, fmt):
+    """Extrude a hexagon with a concentric polygonal bore."""
+    h = outer/2
+    x = h/math.sqrt(3)
+    corners = [(2*x, 0), (x, h), (-x, h), (-2*x, 0), (-x, -h), (x, -h)]
+    sides = _CYLINDER_SEGMENTS
+    angles = np.arange(sides)*math.tau/sides
+    bore = np.column_stack((np.cos(angles), np.sin(angles))) * (diameter/2)
+    xy = np.vstack((bore, corners))
+
+    # A Boolean cut can split the nut at all six flats. Join each flat
+    # to its nearest bore vertex and fan each half arc to the nearer corner.
+    step = sides//6
+    cap = []
+    for i in range(6):
+        left, right = sides+i, sides+(i+1)%6
+        middle = i*step + step//2
+        cap.append((left, right, middle))
+        for k in range(i*step, (i+1)*step):
+            cap.append(((k+1)%sides, k, left if k < middle else right))
+    cap = np.asarray(cap, dtype=np.uint64)
+
+    # A rounded bore can touch a flat between its two corners without
+    # merging any vertices. Each cap triangle must still face +Z.
+    def cap_faces_up(points):
+        a, b, c = points[cap].transpose(1, 0, 2)
+        dx, dy = (b-a).T
+        u, v = (c-a).T
+        return np.all(dx*v > dy*u)
+
+    if not cap_faces_up(xy):
+        raise ValueError("Nut bore reaches a flat at mesh precision. Increase the clearance.")
+    if fmt == "stl" and not cap_faces_up(xy.astype(np.float32).astype(np.float64)):
+        raise ValueError("Nut bore reaches a flat at STL precision. Use OBJ or increase the clearance.")
+
+    # Each cap triangle begins with one boundary edge. Use it to close
+    # the outside and bore walls, which have opposite winding.
+    n = len(xy)
+    a, b, _ = cap.T
+    walls = np.column_stack((a, b, b+n, a, b+n, a+n)).reshape(-1, 3)
+    faces = np.vstack((cap+n, cap[:, ::-1], walls))
+    points = np.vstack([np.column_stack((xy, np.full(n, z))) for z in (-length/2, length/2)])
+    return md.Manifold(md.Mesh64(points, faces))
+
+
 def _check_flange_holes(part, thickness, bore, centers, hole_diameter, fmt):
     """Check the cut and both ends of each hole before writing the mesh."""
     from scipy.spatial import cKDTree
@@ -187,13 +232,12 @@ def register(server, primitive, export):
             raise ValueError("Outer dimension must exceed shaft or hole diameter")
         if kind == "washer":
             part = primitive("pipe",(outer/2,diameter/2,length),96)
+        elif kind == "nut":
+            part = _hex_nut(outer, diameter, length, format)
         else:
-            h = diameter*.65 if kind == "bolt" else length
+            h = diameter*.65
             head = cylinder(outer/math.cos(math.pi/6), h, 6)
-            if kind == "bolt":
-                part = head.translate((0,0,h/2)) + cylinder(diameter,length).translate((0,0,-length/2))
-            else:
-                part = drill(head,diameter,h)
+            part = head.translate((0,0,h/2)) + cylinder(diameter,length).translate((0,0,-length/2))
         return export(kind,format,part,threaded=False)
 
     @server.tool()

@@ -561,6 +561,7 @@ async def exercise(folder):
                 assert cut["contours"] == 8 and len(result["hole_centers"]) == 6
             if tool == "spring":
                 assert math.isclose(check["dimensions_xyz"][2],32)
+        await check_nut_precision(client, invoke, folder)
         await check_flange_precision(client, invoke, folder)
         await check_coupling_precision(client, invoke, folder)
         # A radial/vertical section sweeps the same volume at any pitch.
@@ -1308,6 +1309,46 @@ async def check_parametric_precision(client, folder, inspect):
         assert saved["dimensions_xyz"] == model["dimensions_xyz"] == [2, width, 4]
         assert saved["solid_check_passed"] and math.isclose(saved["volume"], 8*width)
         assert math.isclose(model["volume"], saved["volume"])
+
+
+async def check_nut_precision(client, invoke, folder):
+    import trimesh
+
+    async def check(diameter, length, outer, fmt):
+        result = (await invoke("fastener", kind="nut", diameter=diameter, length=length,
+                               outer=outer, format=fmt)).structuredContent
+        path = Path(result["path"])
+        # Keep the original OBJ connectivity. STL stores individual triangle
+        # corners, so merge those before checking the through hole.
+        mesh = trimesh.load_mesh(path, process=fmt == "stl")
+        assert mesh.is_watertight and mesh.is_winding_consistent
+        assert mesh.body_count == 1 and mesh.euler_number == 0, (mesh.body_count, mesh.euler_number)
+        assert result["threaded"] is False
+        tol = 1e-6 if fmt == "stl" else 1e-12
+        assert math.isclose(mesh.extents[1], outer, rel_tol=tol)
+        assert math.isclose(mesh.extents[2], length, rel_tol=tol)
+        bore_area = 96 * math.sin(math.tau/96) * diameter**2 / 8
+        expected = (math.sqrt(3)*outer**2/2 - bore_area) * length
+        assert math.isclose(result["volume"], expected, rel_tol=tol)
+        assert math.isclose(mesh.volume, expected, rel_tol=tol)
+
+    # The cut used to split into six closed pieces with nearly identical
+    # total volume, or open one flat on a long, narrow nut.
+    await check(8, 30, 8 + 1e-11, "obj")
+    for fmt in ("obj", "stl"):
+        await check(8, 6, 13, fmt)
+        await check(.0002, 1e5, .0002001, fmt)
+
+    # STL rounding can close the gap along Y or push the bore across a
+    # sloping flat while still leaving clearance along Y.
+    await check(1.8, 6, 1.80000005, "obj")
+    await check(1.8, 6, 1.8000002, "stl")
+    before = set(folder.iterdir())
+    for diameter, outer in [(8, 8 + 1e-7), (1.8, 1.80000005)]:
+        failed = await client.call_tool("sculta_fastener", dict(
+            kind="nut", diameter=diameter, length=6, outer=outer, format="stl"))
+        assert failed.isError and "OBJ" in str(failed.content)
+        assert set(folder.iterdir()) == before
 
 
 async def check_coupling_precision(client, invoke, folder):
