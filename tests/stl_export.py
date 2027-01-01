@@ -49,6 +49,23 @@ class STLImportTest(unittest.TestCase):
         self.check_import([(i % 3, -i, i % 7) for i in range(3*257)])
         self.check_import([(-0., -2, 1)] * (3*257))
 
+    def test_distinct_positions_in_one_bucket(self):
+        # These XY bit patterns cancel the mixed Z bits. All three triples
+        # have the same key, and repeats of each must keep their first ID.
+        xy = np.array([0x42B837D1B5800000, 0x8312F9C735800000], dtype=np.uint64)
+        a, b = xy.view(np.float32).reshape(2, 2)
+        p, q, r = (0., -0., 0.), (*a, -1.), (*b, 1.)
+        self.check_import([p, q, r])
+        self.check_import([q, p, r, r, q, (0., 0., -0.), p, r, q] * 257)
+
+    def test_shuffled_corners_preserve_first_seen_order(self):
+        # Exercise many small buckets with repeated positions, adjacent
+        # float32 values and the final corner introducing a new vertex.
+        rng = np.random.default_rng(817)
+        points = [(i % 32, i // 32, 1. + i*2**-23) for i in range(2048)]
+        corners = [points[i] for i in rng.integers(len(points), size=3*4097-1)]
+        self.check_import(corners + [(0., 0., 1. + 2**-23)])
+
 
 class STLExportTest(unittest.TestCase):
     def test_mixed_faces_and_rounded_normals(self):

@@ -24,7 +24,7 @@ def traced(call, *args):
         tracemalloc.stop()
 
 
-def worker(baseline, output, grid_size):
+def worker(baseline, output, grid_size, shuffle_faces):
     server = baseline.resolve() if baseline else SERVER
     sys.path.insert(0, str(server.parent))
     mcp = runpy.run_path(str(server))
@@ -32,6 +32,9 @@ def worker(baseline, output, grid_size):
     from preview_bench import grid
 
     points, faces = grid(grid_size)
+    if shuffle_faces:
+        # Preserve winding and give both workers the same triangle order.
+        np.random.default_rng(51).shuffle(faces)
     count = len(faces)
 
     def encode():
@@ -91,9 +94,12 @@ def worker(baseline, output, grid_size):
         np.save(stream, triangles)
 
 
-def benchmark(folder, baseline, grid_size):
+def benchmark(folder, baseline, grid_size, shuffle_faces):
     before, after = folder / "before.stl", folder / "after.stl"
-    command = [sys.executable, __file__, "--grid-size", str(grid_size), "--worker"]
+    command = [sys.executable, __file__, "--grid-size", str(grid_size)]
+    if shuffle_faces:
+        command.append("--shuffle-faces")
+    command.append("--worker")
     if baseline:
         subprocess.run([*command, before, "--baseline", baseline], check=True)
     subprocess.run([*command, after], check=True)
@@ -109,12 +115,14 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--baseline", type=Path, help="Previous checkout's tools/sculta_mcp.py")
     parser.add_argument("--grid-size", type=int, default=250, help="Cells per side (1 to 500)")
+    parser.add_argument("--shuffle-faces", action="store_true",
+                        help="Shuffle triangles with a fixed seed before timing")
     parser.add_argument("--worker", type=Path, help=argparse.SUPPRESS)
     args = parser.parse_args()
     if not 1 <= args.grid_size <= 500:
         parser.error("Use 1 to 500 cells per side for up to 500,000 triangles")
     if args.worker:
-        worker(args.baseline, args.worker, args.grid_size)
+        worker(args.baseline, args.worker, args.grid_size, args.shuffle_faces)
     else:
         with TemporaryDirectory() as tmp:
-            benchmark(Path(tmp), args.baseline, args.grid_size)
+            benchmark(Path(tmp), args.baseline, args.grid_size, args.shuffle_faces)
