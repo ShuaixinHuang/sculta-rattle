@@ -19,6 +19,18 @@ def grid(n):
     return p, np.vstack([ids+[0, 1, n+1], ids+[1, n+2, n+1]])
 
 
+def diagonal_box(layers):
+    """Subdivide a closed box along Z so its long walls are edge-on from above."""
+    xy = np.array([[0,0], [100,100], [98,102], [-2,2]])
+    z = np.repeat(np.linspace(0, 10, layers+1), 4)
+    points = np.column_stack((np.tile(xy, (layers+1, 1)), z))
+    i = np.arange(4*layers)
+    j = i - i%4 + (i+1)%4
+    walls = np.vstack((np.column_stack((i, j, j+4)), np.column_stack((i, j+4, i+4))))
+    cap = np.array([[0,1,2], [0,2,3]])
+    return points, np.vstack((walls, cap[:, ::-1], cap + 4*layers))
+
+
 def bench(renderers, points, faces):
     points.setflags(write=False)
     faces.setflags(write=False)
@@ -63,5 +75,6 @@ if __name__ == "__main__":
     print("Triangles, version, median of 5 runs, peak traced allocations (192 px per view)")
     for n in (150, 500):
         bench(renderers, *grid(n))
+    bench(renderers, *diagonal_box(32))
     if args.baseline:
-        print("Identical PNG output for both grids")
+        print("Identical PNG output for both grids and the diagonal box")

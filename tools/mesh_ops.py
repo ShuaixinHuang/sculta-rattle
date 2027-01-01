@@ -182,28 +182,31 @@ def simplify_mesh(points, triangles, target, *, origin=(0., 0., 0.)):
 
 
 def rasterize(screen, colors, mins, ranges, depth, pixels):
-    """Visit candidate pixels in face order with bounded scratch arrays."""
-    ends = np.cumsum(ranges[:, 0]*ranges[:, 1], dtype=np.int64)
+    """Visit nondegenerate projections in face order with bounded scratch arrays."""
+    a, b, c = screen.transpose(1, 0, 2)
+    ax, ay, az = a.T
+    bx, by, bz = (b-a).T
+    cx, cy, cz = (c-a).T
+    det = bx*cy-by*cx
+    counts = ranges[:, 0]*ranges[:, 1]
+    ends = np.cumsum(counts, dtype=np.int64)
+    starts = ends - counts
     zbuf = depth.ravel()
     rgb = pixels.reshape(-1, 3)
     for start in range(0, int(ends[-1]), 65536):
         index = np.arange(start, min(start+65536, ends[-1]))
         face = np.searchsorted(ends, index, side="right")
-        width, height = ranges[face].T
-        local = index - ends[face] + width*height
+        width = ranges[face, 0]
+        local = index - starts[face]
         col = mins[face, 0] + local % width
         row = mins[face, 1] + local // width
-        a, b, c = screen[face].transpose(1, 0, 2)
-        bx, by, bz = (b-a).T
-        cx, cy, cz = (c-a).T
-        det = bx*cy-by*cx
-        valid = np.abs(det) >= 1e-10
-        det[~valid] = 1
-        x, y = col-a[:, 0], row-a[:, 1]
-        u, v = (x*cy-y*cx)/det, (y*bx-x*by)/det
-        z = a[:, 2]+u*bz+v*cz
+        x, y = col-ax[face], row-ay[face]
+        denom = det[face]
+        u = (x*cy[face]-y*cx[face])/denom
+        v = (y*bx[face]-x*by[face])/denom
+        z = az[face]+u*bz[face]+v*cz[face]
         ids = row*depth.shape[1]+col
-        mask = valid & (u >= -1e-9) & (v >= -1e-9) & (u+v <= 1+1e-9) & (z > zbuf[ids])
+        mask = (u >= -1e-9) & (v >= -1e-9) & (u+v <= 1+1e-9) & (z > zbuf[ids])
         ids, z, face = ids[mask], z[mask], face[mask]
         np.maximum.at(zbuf, ids, z)
         # Equal depths keep the first submitted triangle, including across batches.
@@ -231,13 +234,21 @@ def _pixel_bounds(vertices, triangles):
     # Check the entire view's overlap budget before rasterizing any pixels.
     mins = np.empty((len(triangles), 2), dtype=np.int32)
     ranges = np.empty_like(mins)
+    vx, vy = vertices[:, :2].T
     for start in range(0, len(triangles), _FACE_BATCH):
         batch = slice(start, start + _FACE_BATCH)
-        for axis in (0, 1):
-            a, b, c = vertices[triangles[batch], axis].T
-            mins[batch, axis] = np.ceil(np.minimum(np.minimum(a, b), c))
+        i, j, k = triangles[batch].T
+        ax, bx, cx = vx[i], vx[j], vx[k]
+        ay, by, cy = vy[i], vy[j], vy[k]
+        for axis, (a, b, c) in enumerate(((ax, bx, cx), (ay, by, cy))):
+            lo = np.ceil(np.minimum(np.minimum(a, b), c))
             hi = np.floor(np.maximum(np.maximum(a, b), c))
-            ranges[batch, axis] = hi - mins[batch, axis] + 1
+            mins[batch, axis] = lo
+            ranges[batch, axis] = hi - lo + 1
+        # An edge-on face can span a large diagonal box but cover no pixels.
+        # Apply the rasterizer's projected area cutoff before counting work.
+        det = (bx-ax)*(cy-ay) - (by-ay)*(cx-ax)
+        ranges[batch, 0] *= np.abs(det) >= 1e-10
     counts = ranges[:, 0] * ranges[:, 1]
     if counts.sum(dtype=np.int64) > 80000000:
         raise ValueError("Excessive overlap. Reduce view_size or simplify first.")
@@ -246,14 +257,13 @@ def _pixel_bounds(vertices, triangles):
 
 def _render_panel(xyz, triangles, normals, basis, size):
     vertices = xyz @ basis
-    vertices[:, 0] *= size*.43
-    vertices[:, 1] *= -size*.43
-    vertices[:, :2] += size*.5
+    for axis, scale in enumerate((size*.43, -size*.43)):
+        vertices[:, axis] *= scale
+        vertices[:, axis] += size*.5
     mins, ranges, active = _pixel_bounds(vertices, triangles)
     pixels = np.full((size, size, 3), [15, 34, 46], dtype=np.uint8)
     depth = np.full((size, size), -np.inf)
-    # Skip faces whose bounding boxes contain no pixel centers. Keep the
-    # remaining faces in submission order and share the depth buffer.
+    # Keep the remaining faces in submission order and share the depth buffer.
     for start in range(0, len(active), _FACE_BATCH):
         ids = active[start:start+_FACE_BATCH]
         light = np.abs((normals[ids] @ basis) @ np.array([-.36, .48, .8]))
