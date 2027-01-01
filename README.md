@@ -573,7 +573,11 @@ Run `python3 tests/bench_obj.py` with the MCP dependencies installed. Each fixtu
 
 **STL 读写基准 · STL import and export benchmark**
 
+二进制 STL 导入按文件中的首次出现顺序编号顶点。三个坐标必须完全相同才会合并，正零和负零视为相同。使用 `--shuffle-faces` 可按固定种子打乱三角面顺序，测试相邻面分散在文件各处的情况。
+
 安装 MCP 依赖后，运行 `python3 tests/bench_stl.py` 测量 12.5 万个三角面的二进制 STL 导出和导入。加上 `--grid-size 500` 可测 50 万个三角面。导出总耗时已包含单独列出的 float32 顶点精度检查。各阶段预热后取 5 次耗时的中位数，另用 `tracemalloc` 测量峰值分配。加上 `--baseline /path/to/previous/tools/sculta_mcp.py` 可逐字节核对两版的 STL 文件、读回的顶点和三角形索引。
+
+Binary STL import numbers vertices in order of first appearance. It merges only exact coordinate triples, treating positive and negative zero as equal. Add `--shuffle-faces` to scatter neighboring triangles throughout the file using a fixed seed.
 
 With the MCP dependencies installed, run `python3 tests/bench_stl.py` for a 125,000-triangle grid or add `--grid-size 500` for 500,000 triangles. The script measures binary STL export, the float32 vertex check included in that export, and import with vertex welding. Each timing is the median of five warm runs, excluding module loading and disk I/O. Separate runs measure peak allocations with `tracemalloc`. Add `--baseline /path/to/previous/tools/sculta_mcp.py` to compare the STL bytes and the decoded vertex and triangle arrays with a previous checkout.
 

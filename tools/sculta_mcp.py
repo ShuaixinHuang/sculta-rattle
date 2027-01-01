@@ -67,6 +67,18 @@ class ModelResult(BaseModel):
 
 
 _STL_RECORD = np.dtype([("normal", "<f4", 3), ("corners", "<f4", (3, 3)), ("attribute", "<u2")])
+_STL_MIX = np.uint64(0x9E3779B97F4A7C15)
+
+
+def _stl_words(xyz):
+    # Together these words retain all 12 bytes of each float32 position.
+    return xyz[:, :2].view(np.uint64)[:, 0], xyz[:, 2].view(np.uint32)
+
+
+def _stl_keys(xy, z):
+    keys = np.multiply(z, _STL_MIX, dtype=np.uint64)
+    keys ^= xy
+    return keys
 
 
 def _stl_vertices_distinct(xyz):
@@ -78,10 +90,7 @@ def _stl_vertices_distinct(xyz):
     # Pack X and Y, then mix Z into both halves of a single sortable integer.
     # Distinct keys prove the triples differ. A repeated key is inconclusive,
     # so compare all 12 bytes before rejecting any export.
-    xy = normalized[:, :2].view(np.uint64)[:, 0]
-    z = normalized[:, 2].view(np.uint32)
-    keys = np.multiply(z, np.uint64(0x9E3779B97F4A7C15), dtype=np.uint64)
-    keys ^= xy
+    keys = _stl_keys(*_stl_words(normalized))
     keys.sort()
     if not np.any(keys[1:] == keys[:-1]):
         return True
@@ -350,31 +359,56 @@ def read_stl(raw, limit):
     return xyz[keep].astype(np.float64), indices.reshape(-1, 3)
 
 
-def stl_vertex_map(xyz):
-    """Select first occurrences and map STL corners to their vertex indices."""
-    # Sort the 12 bytes as two integer keys. Stable sorting keeps the first
-    # corner in the file at the start of each group of equal positions.
-    xy = xyz[:, :2].view(np.uint64)[:, 0]
-    z = xyz[:, 2].view(np.uint32)
-    order = np.lexsort((xy, z))
+def _stl_candidates(xy, z):
+    """Find the earliest corner in each bucket, including possible collisions."""
+    n = len(z)
+    bits = (n-1).bit_length()
+    keys = _stl_keys(xy, z)
+    # Mix the low bits of X into the high bits used as bucket addresses.
+    keys *= _STL_MIX
+    keys >>= 64-bits
+    slots = keys.astype(np.int32)
+    del keys
+    table = np.full(1 << bits, n, dtype=np.int32)
+    np.minimum.at(table, slots, np.arange(n, dtype=np.int32))
+    return table[slots]
+
+
+def _stl_first_corners(xyz):
+    xy, z = _stl_words(xyz)
+    first = _stl_candidates(xy, z)
+    different = xy != xy[first]
+    different |= z != z[first]
+    if not different.any():
+        return first
+
+    # Every occurrence of a colliding position missed the same candidate.
+    # Sort just those corners on both words, keeping file order within ties.
+    remaining = np.flatnonzero(different).astype(np.int32)
+    order = remaining[np.lexsort((xy[remaining], z[remaining]))]
     keys = xyz.view("V12").ravel()[order]
     starts = np.ones(len(order), dtype=bool)
     starts[1:] = keys[1:] != keys[:-1]
     del keys
-    if starts.all():
-        return slice(None), np.arange(len(order), dtype=np.int64)
-
-    # Number vertices in file order. The triangle budget bounds the number
-    # of sorted groups to 1.5 million, so their temporary IDs fit in int32.
-    first = order[starts]
-    keep = np.zeros(len(order), dtype=bool)
-    keep[first] = True
-    indices = np.cumsum(keep, dtype=np.int64)
-    vertex_ids = indices[first] - 1
     groups = np.cumsum(starts, dtype=np.int32)
     groups -= 1
-    indices[order] = vertex_ids[groups]
-    return keep, indices
+    first[order] = order[starts][groups]
+    return first
+
+
+def stl_vertex_map(xyz):
+    """Select first occurrences and map STL corners to their vertex indices."""
+    # There are at most 1.5 million corners. Keep temporary IDs in int32
+    # and assign the final vertex numbers in the original file order.
+    first = _stl_first_corners(xyz)
+    ids = np.arange(len(first), dtype=np.int32)
+    keep = first == ids
+    if keep.all():
+        return slice(None), np.arange(len(first), dtype=np.int64)
+    np.cumsum(keep, dtype=np.int32, out=ids)
+    ids -= 1
+    ids = ids[first]
+    return keep, ids.astype(np.int64)
 
 
 def _obj_chunks(stream):
