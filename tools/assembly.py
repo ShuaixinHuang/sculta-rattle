@@ -10,7 +10,8 @@ import manifold3d as md
 import numpy as np
 from pydantic import BaseModel, ConfigDict, Field
 
-from mesh_ops import measurement_origin, write_obj_mesh
+from mesh_ops import write_obj_mesh
+from mesh_transform import local_frame, transform_model
 
 Coord = Annotated[float, Field(allow_inf_nan=False, ge=-1e12, le=1e12)]
 Vector = tuple[Coord, Coord, Coord]
@@ -26,17 +27,6 @@ class Instance(BaseModel):
     mate_to: Identifier | None = None
     placement: Literal["center", "+x", "-x", "+y", "-y", "+z", "-z"] = "center"
     offset: Vector = (0, 0, 0)
-
-
-def local_frame(solid):
-    """Center distant axes and return the solid and its local origin in world coordinates."""
-    lo, hi = np.asarray(solid.bounding_box()).reshape(2, 3)
-    origin = np.where(measurement_origin(lo, hi) != 0, (lo+hi)*.5, 0.)
-    if origin.any():
-        solid = solid.translate((-origin).tolist())
-        # Manifold combines lazy transforms. Apply the shift before rotation.
-        solid.status()
-    return solid, origin
 
 
 def _mate(solid, item, parent):
@@ -72,7 +62,7 @@ def place(parts, load):
         if count > 100000:
             raise ValueError("Reduce the assembly to 100000 triangles including repeated parts")
         if item.mate_to is None:
-            moved = solid.rotate(item.rotate_deg).translate(item.offset)
+            moved = transform_model(solid, item.rotate_deg, item.offset)
         else:
             moved = _mate(solid, item, placed[item.mate_to]["bounds"])
         placed[item.name] = dict(solid=moved, bounds=np.asarray(moved.bounding_box()).reshape(2,3), item=item)
@@ -135,9 +125,13 @@ def export_geometry(placed, shifts):
     step = 0
     for name, part in placed.items():
         mesh = part["solid"].to_mesh64()
-        # Each input is one rigid mesh. Report its full translation from
-        # the source coordinates, including any shift before rotation.
-        translations[name] = mesh.get_run_transform(0)[:, 3].tolist()
+        # Recombining the local shifts can round away part of the requested
+        # world offset. Only a mate needs an inferred translation.
+        item = part.get("item")
+        if item is not None and item.mate_to is None:
+            translations[name] = list(item.offset)
+        else:
+            translations[name] = mesh.get_run_transform(0)[:, 3].tolist()
         xyz = np.asarray(mesh.vert_properties[:, :3])
         triangles = np.asarray(mesh.tri_verts, dtype=np.int64)+step
         obj.write(f"o {name}\n".encode())

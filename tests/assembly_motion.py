@@ -110,6 +110,42 @@ async def exercise(folder):
             assert [r["status"] for r in rows] == ["interference", "contact", "separate"]
             assert math.isclose(float(rows[0]["overlap_volume"]), volume)
 
+        # Rotate a distant source about the world origin, then cancel the
+        # tangential displacement. The radial shift is still -5e-5.
+        slide = dict(name="slide", filename="distant.obj",
+                     rotate_deg=[0, 0, math.degrees(1e-8)], offset=[-1e12, -10000, 0])
+        parts = [slide, cube("left", -2-2.5e-5), cube("right", 2-2.5e-5)]
+        static = await client.call_tool("sculta_assemble", dict(parts=parts))
+        assert not static.isError, static.content
+        assembled = static.structuredContent
+        left, right = assembled["pairs"][:2]
+        assert left["status"] == "interference" and right["status"] == "separate"
+        assert math.isclose(left["overlap_volume"], 1e-4, rel_tol=1e-7)
+        # Intersecting the same two files at these placements must give
+        # the overlap volume reported by the assembly.
+        steps = [dict(op="base", shape="model", filename="cube.obj", translate=parts[1]["offset"]),
+                 dict(op="intersection", shape="model", filename=slide["filename"],
+                      rotate_deg=slide["rotate_deg"], translate=slide["offset"])]
+        common = await client.call_tool("sculta_compose", dict(steps=steps))
+        assert not common.isError, common.content
+        assert math.isclose(common.structuredContent["volume"], left["overlap_volume"])
+        motion = (await run(parts=parts, moving="slide", travel=[1e-4,0,0], samples=2)).structuredContent
+        with Path(motion["csv"]).open() as stream:
+            rows = list(csv.DictReader(stream))
+        assert [r["status"] for r in rows] == ["interference", "separate", "separate", "interference"]
+
+        # sin(30 degrees) is exactly 1/2, so the rotated box is centered
+        # on Y=0. Its reported world offset must survive recentering.
+        angled = dict(slide, rotate_deg=[0,0,30], offset=[-866025403784.4386, -5e11, 0])
+        static = await client.call_tool("sculta_assemble", dict(parts=[angled, cube("stop", 3)]))
+        assert not static.isError, static.content
+        assembled = static.structuredContent
+        assert assembled["instances"][0]["translation"] == angled["offset"]
+        obj = Path(assembled["assembly"]).read_text().split("o stop\n")[0]
+        ys = [float(line.split()[2]) for line in obj.splitlines() if line.startswith("v ")]
+        half = (1+math.sqrt(3))/2
+        assert math.isclose(min(ys), -half) and math.isclose(max(ys), half)
+
         # An offset cancelling a distant parent's position leaves the
         # rotated slide exactly touching the stop at the origin.
         parts = [cube("base", 1e12), cube("stop", 0),

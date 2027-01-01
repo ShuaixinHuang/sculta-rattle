@@ -546,6 +546,44 @@ class InspectionCacheTest(unittest.TestCase):
             mcp.sculta_compose([base])
         self.assertEqual(set(self.folder.iterdir()), before)
 
+    def test_import_scale_rotate_and_return_to_origin(self):
+        # One source ULP along X. Scaling it in world coordinates rounds
+        # the width from 1.5 ULPs to 2 before the translation can cancel.
+        d = 5e11
+        side = np.spacing(d)
+        box = mcp.md.Manifold.cube((side, 2, 4)).to_mesh64()
+        points = box.vert_properties[:, :3] + [d, 0, 0]
+        faces = np.asarray(box.tri_verts, dtype=np.int64)
+        self.file.write_bytes(mcp.encode_mesh("obj", points, faces))
+        base = mcp.Part(op="base", shape="model", filename=self.file.name,
+                        scale=[1.5, 1, 1], rotate_deg=[90, 0, 90], translate=[7, -1.5*d, 3])
+        for fmt in ("obj", "stl"):
+            with self.subTest(fmt=fmt):
+                result = mcp.sculta_compose([base], fmt)
+                report = mcp.sculta_inspect(Path(result.path).name)
+                self.assertEqual(report.bounds_min, [7, 0, 3])
+                self.assertEqual(report.dimensions_xyz, [4, 1.5*side, 2])
+                self.assertEqual(result.dimensions_xyz, report.dimensions_xyz)
+                self.assertEqual(result.volume, 12*side)
+                self.assertEqual(report.volume, result.volume)
+
+    def test_import_decimal_unit_conversion(self):
+        box = mcp.md.Manifold.cube((1, 2, 3)).to_mesh64()
+        faces = np.asarray(box.tri_verts, dtype=np.int64)
+        # A one-unit edge is still representable in binary STL at 1e7.
+        for fmt, distance in (("obj", 1e12), ("stl", 1e7)):
+            with self.subTest(fmt=fmt):
+                path = self.file.with_suffix("."+fmt)
+                points = box.vert_properties[:, :3] - [distance, 0, 0]
+                path.write_bytes(mcp.encode_mesh(fmt, points, faces))
+                base = mcp.Part(op="base", shape="model", filename=path.name,
+                                scale=[.001]*3, translate=[distance/1000, 0, 0])
+                result = mcp.sculta_compose([base])
+                report = mcp.sculta_inspect(Path(result.path).name)
+                self.assertEqual(report.bounds_min, [0, 0, 0])
+                self.assertEqual(report.dimensions_xyz, [.001, .002, .003])
+                self.assertAlmostEqual(report.volume, 6e-9, delta=1e-21)
+
     def test_section_distant_solids_and_enclosed_void(self):
         from xml.etree import ElementTree
         import ezdxf
