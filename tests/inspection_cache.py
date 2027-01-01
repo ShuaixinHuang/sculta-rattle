@@ -15,6 +15,8 @@ import numpy as np
 from defusedxml.common import DTDForbidden
 from PIL import Image
 
+from preview_bench import diagonal_box
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 import mesh_ops
 import sculta_mcp as mcp
@@ -456,6 +458,20 @@ class InspectionGeometryTest(unittest.TestCase):
         self.assertNotEqual(flat, slope)
         self.assertEqual(tie, flat)
         self.assertEqual(top_row(faces[::-1]), [flat, slope, slope])
+
+    @patch.object(mesh_ops, "_FACE_BATCH", 128)
+    def test_preview_edge_on_walls_do_not_exhaust_overlap_budget(self):
+        # In the top view the long walls project to diagonal lines with
+        # over 100M bounding-box pixels. Only the end caps should draw.
+        expected = mcp.render_views(*diagonal_box(1), 384)
+        self.assertEqual(mcp.render_views(*diagonal_box(512), 384), expected)
+
+    def test_preview_projected_area_cutoff_keeps_both_windings(self):
+        below = np.nextafter(1e-10, 0.)
+        points = np.array([[0,0,0], [1,0,0], [0,below,0], [0,1e-10,0]])
+        faces = np.array([[0,1,2], [0,1,3], [0,3,1]])
+        _, _, active = mesh_ops._pixel_bounds(points, faces)
+        np.testing.assert_array_equal(active, [1, 2])
 
     @patch.object(mesh_ops, "_FACE_BATCH", 128)
     def test_preview_checks_whole_view_budget_before_rasterizing(self):

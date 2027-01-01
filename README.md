@@ -531,9 +531,9 @@ Repair and reduction accept `"format":"stl"` or default to OBJ. Enable `fill_sma
 {"filename":"part.stl","view_size":384,"expected_xyz":[40,24,12],"tolerance":0.01}
 ```
 
-Providing `expected_xyz` or setting `inspect` to true adds a structured inspection report and a text copy after the PNG. The original mesh is read once and rendered without decimation. An open surface can still be previewed with a null volume. If a view exceeds 80 million candidate pixels due to overlapping geometry, reduce `view_size` or simplify a copy.
+Providing `expected_xyz` or setting `inspect` to true adds a structured inspection report and a text copy after the PNG. The original mesh is read once and rendered without decimation. An open surface can still be previewed with a null volume. Faces that project to a line or point are skipped in that view. If the remaining faces exceed 80 million candidate pixels in a view, reduce `view_size` or simplify a copy.
 
-Run `python3 tests/preview_bench.py` to measure median render time and peak traced allocations for 45,000 and 500,000 triangles. Add `--baseline ../previous/tools/mesh_ops.py` to compare against another checkout and verify byte-for-byte identical PNGs. The benchmark excludes model loading and MCP overhead.
+Run `python3 tests/preview_bench.py` to measure median render time and peak traced allocations for grids of 45,000 and 500,000 triangles and a rotated box with subdivided walls. Add `--baseline ../previous/tools/mesh_ops.py` to compare against another checkout and verify byte-for-byte identical PNGs. The benchmark excludes model loading and MCP overhead.
 
 #### 模型检测与尺寸验收 · Mesh inspection
 
