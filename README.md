@@ -349,6 +349,8 @@ Each tool accepts `format` (OBJ by default, or STL). Use one length unit through
 
 螺栓与轴承导出测试 · After building the CLI and installing the MCP dependencies, run `python3 tests/bench_fastener.py` for bolts or `python3 tests/bench_bearing.py` for bearings with 8 and 48 balls. Add `--baseline /path/to/previous/tools/mechanical.py` to compare versions. Both benchmarks time nine in-process MCP calls per case and format after warm-up, including file writes. They check the exported models outside the timed interval.
 
+弹簧建模与导出测试 · Run `python3 tests/bench_spring.py` for 6 and 40 turns. Add `--baseline /path/to/previous/tools/mechanical.py` to compare vertex coordinates, triangle indices and exported OBJ and STL files byte for byte. Each median covers nine runs after warm-up, measuring mesh construction alone or with validation and file writes. A separate run measures peak allocations visible to Python’s `tracemalloc`, which excludes untracked native memory.
+
 #### 曲柄滑块 · Slider crank
 
 > 用半径 10 mm 的曲柄和长 40 mm 的连杆驱动活塞，每分钟 30 转。导出一整圈动画和逐帧运动数据。
