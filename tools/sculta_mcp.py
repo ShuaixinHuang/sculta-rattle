@@ -906,6 +906,10 @@ def wrap(section, step, depth):
 def _expand_png(img, stream):
     """Resolve palette entries and color keys before interpolating heights."""
     # Pillow forces nearest-neighbor resizing for bilevel and indexed images.
+    if img.mode == "P":
+        # PNG transparency can live in the palette's alpha channel or in
+        # info["transparency"]. Resolve either representation before resizing.
+        return img.convert("RGBA" if img.has_transparency_data else "RGB")
     if img.mode == "1":
         img = img.convert("L")
     if "transparency" in img.info:
@@ -920,7 +924,7 @@ def _expand_png(img, stream):
             if bits in (1, 2, 4) and key < (1 << bits):
                 img.info["transparency"] = key * 255 // ((1 << bits) - 1)
         return img.convert("RGBA")
-    return img.convert("RGB") if img.mode == "P" else img
+    return img
 
 
 def heightmap(step):
