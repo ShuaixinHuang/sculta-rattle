@@ -110,6 +110,23 @@ class OBJImportTest(unittest.TestCase):
             with self.subTest(data=data), self.assertRaisesRegex(ValueError, message):
                 mcp.read_obj(BytesIO(square + data), limit)
 
+    def test_quad_turns_at_extreme_scales_across_batches(self):
+        square = b"v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\n"
+        for width, height, z in [
+            # The cross products are representable but their squares vanish.
+            ("1", "1e-200", "0"),
+            # Rescaling a very small face must not overflow a shared offset.
+            ("1e-310", "1e-320", "1e15"),
+        ]:
+            with self.subTest(width=width), np.errstate(over="raise", invalid="raise"):
+                strip = (f"v 0 0 {z}\nv {width} 0 {z}\nv {width} {height} {z}\n"
+                         f"v 0 {height} {z}\n").encode()
+                data = square + strip + b"f 1 2 3 4\n"*8192
+                _, faces = mcp.read_obj(BytesIO(data + b"f 5 6 7 8\n"), 16386)
+                np.testing.assert_array_equal(faces[-2:], [[4,5,6], [4,6,7]])
+                with self.assertRaisesRegex(ValueError, "convex quads"):
+                    mcp.read_obj(BytesIO(data + b"f 5 7 8 6\n"), 16386)
+
     def test_vertex_limit_across_batches(self):
         vertices = b"v 0 0 0\n"*500000
         face = b"f 499998 499999 500000\n"*8

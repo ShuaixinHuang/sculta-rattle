@@ -495,6 +495,44 @@ def _obj_records(block, coords, indices, quads, limit):
                 indices.extend((face[0],face[2],face[3]))
 
 
+def _quad_turns(points):
+    """Check planarity and retain the direction of each corner turn."""
+    edges = np.roll(points, -1, axis=1) - points
+    scale = np.max(np.abs(edges), axis=(1, 2))
+    scale[scale == 0] = 1
+    edges /= scale[:, None, None]
+    following = np.roll(edges, -1, axis=1)
+    turns = np.cross(edges, following)
+    squared = np.einsum("ijk,ijk->ij", turns, turns)
+    # When |tan(angle)| is below 2^-20 the cross product can lose over
+    # 20 bits. Short perpendicular edges do not need this fallback.
+    dot = np.einsum("ijk,ijk->ij", edges, following)
+    rows, corners = np.nonzero(squared <= (dot * 2.**-20)**2)
+    if len(rows):
+        # A power-of-two rescaling preserves the input bits and keeps
+        # products measurable even on tiny faces. Bound the shift for
+        # coordinates shared by all four corners far from the origin.
+        shift = -np.frexp(scale[rows])[1]
+        shift = np.minimum(shift, np.finfo(float).maxexp - math.frexp(MAX_MESH_COORD)[1])
+        a, b, c = (np.ldexp(points[rows, (corners+i)%4], shift[:, None]) for i in range(3))
+        stable = face_normals(a, b, c) / np.ldexp(scale[rows], shift)[:, None]**2
+        turns[rows, corners] = stable
+        squared[rows, corners] = np.einsum("ij,ij->i", stable, stable)
+    planar = np.abs(np.einsum("ij,ij->i", edges[:, 0], turns[:, 1])) <= 1e-12
+    # Once planarity is known, only relative turn sizes matter. Avoid
+    # losing their signs when squaring very small normals.
+    peak = np.max(squared, axis=1)
+    tiny = peak < np.finfo(float).tiny / 1e-12
+    if tiny.any():
+        small = turns[tiny]
+        magnitude = np.max(np.abs(small), axis=(1, 2))
+        magnitude[magnitude == 0] = 1
+        small /= magnitude[:, None, None]
+        turns[tiny] = small
+        peak[tiny] = np.max(np.einsum("ijk,ijk->ij", small, small), axis=1)
+    return turns, np.sqrt(peak), planar
+
+
 def read_obj(stream, limit):
     coords, indices, quads = array("d"), array("q"), array("q")
     for kind, block in _obj_blocks(stream):
@@ -544,16 +582,10 @@ def read_obj(stream, limit):
     for offset in range(0,len(starts),batch_size):
         batch = starts[offset:offset+batch_size]
         ids = np.column_stack((triangles[batch],triangles[batch+1,2]))
-        points = vertices[ids]
-        edges = np.roll(points,-1,axis=1)-points
-        scale = np.max(np.abs(edges),axis=(1,2))
-        edges /= np.where(scale>0,scale,1)[:,None,None]
-        turns = np.cross(edges,np.roll(edges,-1,axis=1))
+        turns, max_turn, planar = _quad_turns(vertices[ids])
         normal = turns[:,0]+turns[:,2]
         normal_length = np.linalg.norm(normal,axis=1)
-        planar = np.abs(np.einsum("ij,ij->i",edges[:,0],turns[:,1])) <= 1e-12
         signed_turns = np.einsum("ijk,ik->ij",turns,normal)
-        max_turn = np.max(np.linalg.norm(turns,axis=2),axis=1)
         tolerance = 1e-12*normal_length*max_turn
         reflex = np.any(signed_turns < -tolerance[:,None],axis=1)
         # A symmetric bow tie has zero summed normal. Both pairs of opposite

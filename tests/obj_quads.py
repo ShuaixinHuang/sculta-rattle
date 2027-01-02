@@ -16,6 +16,12 @@ def obj(points, face):
     return "".join(f"v {x} {y} {z}\n" for x, y, z in points) + f"f {face}\n"
 
 
+def narrow(points, n):
+    # This integer map has determinant -1. It preserves area and convexity
+    # but makes the two products in a corner cross product almost equal.
+    return [((n+1)*x+n*y, n*x+(n-1)*y, 0) for x, y in points]
+
+
 async def exercise(folder):
     params = StdioServerParameters(command=sys.executable,
         args=[str(ROOT / "tools/sculta_mcp.py"), "--output-dir", str(folder)])
@@ -41,6 +47,16 @@ async def exercise(folder):
             ("repeated_first", square, "1 2 1 4", 0.),
             ("collinear", [(0,0,0),(1,0,0),(2,0,0),(0,2,0)], "1 2 3 4", 2.),
         ]
+        trapezoid = [(0,0), (3,0), (2,2), (0,1)]
+        for label, points, expected in [
+            ("thin_convex", narrow(trapezoid, 70000075), 4.),
+            ("thin_crossed", narrow([trapezoid[i] for i in (0,2,3,1)], 75000000), None),
+            ("thin_concave", narrow([(0,0), (1,1), (4,0), (0,4)], 100000000), None),
+        ]:
+            # Check both windings and both fan diagonals. The concave face
+            # previously gave area 10 or 6 depending on the first corner.
+            for i, face in enumerate(("1 2 3 4", "2 3 4 1", "4 3 2 1", "-4 -1 -2 -3")):
+                cases.append((f"{label}_{i}", points, face, expected))
         failures = []
         for name, points, face, area in cases:
             path = folder / (name + ".obj")
