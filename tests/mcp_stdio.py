@@ -569,14 +569,18 @@ async def exercise(folder):
         # A radial/vertical section sweeps the same volume at any pitch.
         # Use the actual 16-sided section and 64 angular steps per turn.
         area = 16 * math.sin(math.tau/16) * .5**2 / 2
-        expected = area * 5 * 64 * math.sin(math.tau/64)
+        volume_per_turn = area * 5 * 64 * math.sin(math.tau/64)
         for fmt, tolerance in [("obj", 1e-10), ("stl", 2e-6)]:
-            for pitch in (10, 1000):
+            for turns, pitch in ((1, 10), (1, 1000), (3, 1.125), (40, 5)):
                 spring = (await invoke("spring", mean_diameter=10, wire=1, pitch=pitch,
-                                       turns=1, format=fmt)).structuredContent
+                                       turns=turns, format=fmt)).structuredContent
                 saved = await inspect(Path(spring["path"]).name)
-                assert saved["solid_check_passed"] and saved["triangles"] == 64*16*2 + 2*14
-                assert saved["dimensions_xyz"] == [11, 11, pitch+1]
+                assert saved["solid_check_passed"] and saved["unused_vertices"] == 0
+                assert saved["vertices"] == (64*turns+1)*16
+                assert saved["triangles"] == 64*turns*16*2 + 2*14
+                assert spring["axial_span"] == turns*pitch+1
+                assert saved["dimensions_xyz"] == [11, 11, turns*pitch+1]
+                expected = volume_per_turn * turns
                 assert math.isclose(saved["volume"], expected, rel_tol=tolerance), saved
                 assert math.isclose(spring["volume"], expected, rel_tol=tolerance)
         gearset = (await invoke("planetary",module=1,width=6,sun_bore=5,planet_bore=4)).structuredContent

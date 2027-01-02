@@ -67,10 +67,16 @@ def helix(mean_diameter, wire, pitch, turns):
     t = np.linspace(0, turns*math.tau, steps+1)[:,None]
     a = math.tau*np.arange(sides)/sides
     radius = (mean_diameter + wire*np.cos(a))/2
-    z = (t/math.tau-turns/2)*pitch + wire*np.sin(a)/2
-    points = np.stack((radius*np.cos(t), radius*np.sin(t), z), axis=-1).reshape(-1,3)
-    faces = []
-    for i in range(steps):
+    points = np.empty((steps+1, sides, 3))
+    points[:, :, 0] = radius*np.cos(t)
+    points[:, :, 1] = radius*np.sin(t)
+    points[:, :, 2] = (t/math.tau-turns/2)*pitch + wire*np.sin(a)/2
+
+    # Each vertex before the last ring starts one pair of side triangles.
+    # Reserve the remaining pairs for the two end caps.
+    end = steps*sides
+    faces = np.empty((end+sides-2, 2, 3), dtype=np.uint64)
+    for i in range(2):
         for k in range(sides):
             u = i*sides+k
             v = i*sides+(k+1)%sides
@@ -78,13 +84,17 @@ def helix(mean_diameter, wire, pitch, turns):
             # interpolate the pitch over the same XY triangles. Alternate
             # between steps to keep the sweep symmetric about the X axis.
             if (k < sides//2) == (i % 2 == 0):
-                faces.extend(((u,u+sides,v+sides),(u,v+sides,v)))
+                faces[u] = (u, u+sides, v+sides), (u, v+sides, v)
             else:
-                faces.extend(((u,u+sides,v),(u+sides,v+sides,v)))
-    end = steps*sides
-    for k in range(1,sides-1):
-        faces.extend(((0,k,k+1),(end,end+k+1,end+k)))
-    return md.Manifold(md.Mesh64(points,np.asarray(faces,dtype=np.uint64)))
+                faces[u] = (u, u+sides, v), (u+sides, v+sides, v)
+
+    # Repeat the two-step pattern in place, shifting only vertex indices.
+    blocks = faces[:end].reshape(steps//2, 4*sides, 3)
+    offsets = np.arange(2*sides, end, 2*sides, dtype=np.uint64)
+    np.add(blocks[0], offsets[:, None, None], out=blocks[1:])
+    for k in range(1, sides-1):
+        faces[end+k-1] = (0, k, k+1), (end, end+k+1, end+k)
+    return md.Manifold(md.Mesh64(points.reshape(-1, 3), faces.reshape(-1, 3)))
 
 
 def _sleeve_mesh(outer, length, bore_a, bore_b, sides=_CYLINDER_SEGMENTS):
