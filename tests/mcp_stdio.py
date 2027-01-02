@@ -563,6 +563,7 @@ async def exercise(folder):
                 assert math.isclose(check["dimensions_xyz"][2],32)
         await check_bolt_precision(client, invoke, folder)
         await check_nut_precision(client, invoke, folder)
+        await check_washer_precision(client, invoke, folder)
         await check_flange_precision(client, invoke, folder)
         await check_coupling_precision(client, invoke, folder)
         await check_bearing_precision(client, invoke, folder)
@@ -1433,6 +1434,57 @@ async def check_nut_precision(client, invoke, folder):
             kind="nut", diameter=diameter, length=6, outer=outer, format="stl"))
         assert failed.isError and "OBJ" in str(failed.content)
         assert set(folder.iterdir()) == before
+
+
+async def check_washer_precision(client, invoke, folder):
+    import numpy as np
+    import trimesh
+
+    async def check(diameter, length, outer, fmt):
+        result = (await invoke("fastener", kind="washer", diameter=diameter, length=length,
+                               outer=outer, format=fmt)).structuredContent
+        mesh = trimesh.load_mesh(result["path"], process=fmt == "stl")
+        assert mesh.is_watertight and mesh.is_winding_consistent
+        assert mesh.body_count == 1 and mesh.euler_number == 0 and not result["threaded"]
+        assert result["vertices"] == 384 and result["triangles"] == 768
+        tol = 1e-7 if fmt == "stl" else 1e-14
+        np.testing.assert_allclose(mesh.bounds[:, 2], [-length/2, length/2], rtol=tol)
+        # Pair the saved corners by angle on each face. The outside dimensions
+        # and total volume alone can conceal local variations in the wall.
+        limit = 1 - math.cos(math.pi/96)
+        for sign in (-1, 1):
+            xy = mesh.vertices[sign*mesh.vertices[:, 2] > 0, :2]
+            angle = np.arctan2(xy[:, 1], xy[:, 0])
+            radii = np.linalg.norm(xy[np.argsort(angle)], axis=1).reshape(96, 2)
+            radii.sort(axis=1)
+            assert np.allclose(radii, [diameter/2, outer/2], rtol=tol, atol=0)
+            np.testing.assert_allclose(radii[:, 1]-radii[:, 0], (outer-diameter)/2, rtol=limit)
+        volume = 96 * math.sin(math.tau/96) * (outer-diameter)*(outer+diameter)*length/8
+        assert math.isclose(result["volume"], volume, rel_tol=limit if fmt == "stl" else 1e-8)
+        assert math.isclose(mesh.volume, result["volume"], rel_tol=1e-8)
+
+    for fmt in ("obj", "stl"):
+        await check(8.4, 1.6, 16, fmt)
+        await check(8, .125, 8.001, fmt)
+        # A valid washer below the CLI pipe's absolute wall thickness limit.
+        await check(.0003, .0002, .000301, fmt)
+
+    # The first STL kept all 384 vertices but changed the wall by up to 13%.
+    # The second has exact axis dimensions but distorted oblique corners.
+    # In the third, rounding would merge the two rings.
+    for outer in (8.000003, 8 + 2**-13, 8.0000001):
+        await check(8, .125, outer, "obj")
+        before = set(folder.iterdir())
+        failed = await client.call_tool("sculta_fastener", dict(
+            kind="washer", diameter=8, outer=outer, length=.125, format="stl"))
+        assert failed.isError and "OBJ" in str(failed.content)
+        assert set(folder.iterdir()) == before
+
+    before = set(folder.iterdir())
+    for outer in (8, math.nextafter(8, 9)):
+        failed = await client.call_tool("sculta_fastener", dict(
+            kind="washer", diameter=8, outer=outer, length=.125, format="obj"))
+        assert failed.isError and set(folder.iterdir()) == before
 
 
 async def check_coupling_precision(client, invoke, folder):

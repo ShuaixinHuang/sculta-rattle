@@ -127,6 +127,29 @@ def coupling(outer, length, bore_a, bore_b):
     return md.Manifold(md.Mesh64(*_sleeve_mesh(outer, length, bore_a, bore_b)))
 
 
+def _washer(outer, diameter, length, fmt):
+    points, faces = _sleeve_mesh(outer, length, diameter, diameter)
+    sides = _CYLINDER_SEGMENTS
+    wall = (outer-diameter)/2
+    # The first and last rings share the bottom face. Both end faces use
+    # the same XY coordinates. Project each gap onto its radial direction
+    # before measuring it to avoid subtracting two rounded radii.
+    radial = points[:sides, :2] / (outer/2)
+    # A regular polygon's wall narrows by this much at each facet midpoint.
+    limit = wall * (1-math.cos(math.pi/sides))
+
+    def wall_preserved(xy):
+        gap = np.einsum("ij,ij->i", xy[:sides]-xy[-sides:], radial)
+        return np.all(np.abs(gap-wall) <= limit)
+
+    xy = points[:, :2]
+    if not wall_preserved(xy):
+        raise ValueError("Washer wall too thin for mesh precision. Increase the wall thickness.")
+    if fmt == "stl" and not wall_preserved(xy.astype(np.float32).astype(np.float64)):
+        raise ValueError("STL rounding distorts the washer wall. Use OBJ or increase the wall thickness.")
+    return md.Manifold(md.Mesh64(points, faces))
+
+
 def _bearing(outer, bore, width, balls):
     if outer <= bore:
         raise ValueError("Outer diameter must exceed bore")
@@ -289,11 +312,11 @@ def register(server, primitive, export):
         """Unthreaded fit model. diameter = shank or through-hole diameter.
         outer = hex width across flats or washer OD. length = shank length or thickness.
         Bolt head height is 0.65 times shank diameter and underside sits at Z=0.
-        Use OBJ for small clearances between the shank or bore and the flats."""
+        Use OBJ for thin washer walls or small clearances between the shank or bore and the flats."""
         if outer <= diameter:
             raise ValueError("Outer dimension must exceed shaft or hole diameter")
         if kind == "washer":
-            part = primitive("pipe",(outer/2,diameter/2,length),96)
+            part = _washer(outer, diameter, length, format)
         else:
             part = _hex_fastener(kind, outer, diameter, length, format)
         return export(kind,format,part,threaded=False)
