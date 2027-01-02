@@ -352,6 +352,8 @@ Each tool accepts `format` (OBJ by default, or STL). Use one length unit through
 
 弹簧建模与导出测试 · Run `python3 tests/bench_spring.py` for 6 and 40 turns. Add `--baseline /path/to/previous/tools/mechanical.py` to compare vertex coordinates, triangle indices and exported OBJ and STL files byte for byte. Each median covers nine runs after warm-up, measuring mesh construction alone or with validation and file writes. A separate run measures peak allocations visible to Python’s `tracemalloc`, which excludes untracked native memory.
 
+圆柱建模复测 · For composite and mechanical parts, the MCP server reuses up to eight unit cylinder meshes from the CLI by segment count. Each build scales a fresh copy to the requested radius and height. After building the CLI and installing MCP dependencies, run `python3 tests/bench_cylinder.py` to measure repeated builds of a four-step part, a flange and a bored gear. Add `--baseline /path/to/previous/tools/sculta_mcp.py` to compare both versions with the same CLI. Add `--cold` to empty the cylinder cache before each request. The benchmark reports the median of nine calls after warm-up, including OBJ or STL writes, and compares file bytes and model metadata outside the timed interval.
+
 #### 曲柄滑块 · Slider crank
 
 > 用半径 10 mm 的曲柄和长 40 mm 的连杆驱动活塞，每分钟 30 转。导出一整圈动画和逐帧运动数据。
