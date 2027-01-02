@@ -27,6 +27,20 @@ def triangle(width):
     return f"v 0 0 0\nv {width} 0 0\nv 0 1 0\nf 1 2 3\n".encode()
 
 
+class PNGHeightmapTest(unittest.TestCase):
+    def test_alpha_in_palette_without_transparency_key(self):
+        # Pillow 13.1 decodes a PNG with fractional tRNS entries this way.
+        # Build the decoded image directly to cover older Pillow versions too.
+        indices = bytes([0, 1, 2, 2, 0, 1])
+        colors = [(12,34,56,0), (255,255,255,128), (22,33,44,255)]
+        image = Image.frombytes("P", (3, 2), indices)
+        image.putpalette(b"".join(map(bytes, colors)), rawmode="RGBA")
+        self.assertNotIn("transparency", image.info)
+        expanded = mcp._expand_png(image, BytesIO())
+        self.assertEqual(expanded.mode, "RGBA")
+        self.assertEqual(expanded.tobytes(), b"".join(bytes(colors[i]) for i in indices))
+
+
 class OBJImportTest(unittest.TestCase):
     def test_mixed_batches_preserve_indices_and_float_bits(self):
         # Group, comment, slash and relative-index records can interrupt a
