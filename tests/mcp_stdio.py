@@ -24,6 +24,53 @@ CASES = {
 }
 
 
+def check_cylinder_reuse(folder):
+    from unittest.mock import patch
+
+    sys.path.insert(0, str(ROOT / "tools"))
+    import sculta_mcp as mcp
+
+    # Keep the compiled CLI as the reference for both the coordinates and
+    # the triangulation, including odd segment counts and fractional sizes.
+    direct = mcp.geometry
+    with patch.object(mcp, "geometry", wraps=direct) as calls:
+        for segments in (7, 48, 96, 256):
+            for radius, height in ((3.125, 1.75), (math.pi, 13), (.0002, 10), (3.125, 1.75)):
+                vertices, faces, _ = direct("cylinder", radius, height, segments)
+                expected = mcp.from_mesh(*mcp.arrays(vertices, faces)).to_mesh64()
+                actual = mcp.make_primitive("cylinder", (radius, height), segments).to_mesh64()
+                assert actual.vert_properties.tobytes() == expected.vert_properties.tobytes()
+                assert actual.tri_verts.tobytes() == expected.tri_verts.tobytes()
+        assert calls.call_count == 4, calls.call_args_list
+
+    # Warm entries must never hide invalid dimensions or a missing CLI.
+    for dims in ((0, 1), (1e-9, 2), (1, 0), (1, 1e-9)):
+        try:
+            mcp.make_primitive("cylinder", dims, 96)
+        except ValueError as exc:
+            assert "Invalid cylinder" in str(exc)
+        else:
+            raise AssertionError(dims)
+    # A rebuild at the same path must replace the cached geometry. Use
+    # a temporary stand-in for the file metadata and the real unit mesh.
+    unit = direct("cylinder", 1, 2, 96)
+    binary = folder / "test-cli"
+    with patch.object(mcp, "CLI", binary):
+        with patch.object(mcp, "geometry", return_value=unit) as calls:
+            for data in (b"first", b"rebuilt"):
+                binary.write_bytes(data)
+                mcp.make_primitive("cylinder", (1, 2), 96)
+                mcp.make_primitive("cylinder", (3, 4), 96)
+            assert calls.call_count == 2
+        binary.unlink()
+        try:
+            mcp.make_primitive("cylinder", (1, 2), 96)
+        except ValueError as exc:
+            assert "Build Sculta" in str(exc)
+        else:
+            raise AssertionError("Reused cylinder after removing the CLI")
+
+
 async def exercise(folder):
     params = StdioServerParameters(command=sys.executable,
         args=[str(ROOT / "tools/sculta_mcp.py"), "--output-dir", str(folder)])
@@ -1713,4 +1760,5 @@ async def check_cam_precision(invoke):
 
 if __name__ == "__main__":
     with TemporaryDirectory() as folder:
+        check_cylinder_reuse(Path(folder))
         asyncio.run(exercise(Path(folder).resolve()))

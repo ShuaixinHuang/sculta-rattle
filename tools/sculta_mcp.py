@@ -1012,10 +1012,34 @@ def operand(step, primitive):
     return solid.scale(step.scale).rotate(step.rotate_deg).translate(step.translate)
 
 
+@lru_cache(maxsize=8)
+def _unit_cylinder(segments, cli_revision):
+    """Keep the CLI's ring samples and triangulation across size changes."""
+    vertices, faces, _ = geometry("cylinder", 1, 2, segments)
+    points, triangles = arrays(vertices, faces, limit=500000)
+    points.flags.writeable = triangles.flags.writeable = False
+    return points, triangles
+
+
 def make_primitive(shape, dimensions, segments):
     counts = {"box":3, "cylinder":2, "cone":3, "pipe":3, "sphere":1, "torus":2}
     if len(dimensions) != counts[shape]:
         raise ValueError("Incorrect dimensions")
+    # Leave invalid dimensions and radius-dependent chord tolerances to the
+    # CLI. With a fixed segment count only the ring radius and Z values vary.
+    if (shape == "cylinder" and isinstance(segments, int)
+            and all(1e-9 < d <= MAX_MESH_COORD for d in dimensions)):
+        try:
+            info = CLI.stat()
+        except OSError:
+            pass  # Keep the normal CLI error below.
+        else:
+            revision = (CLI, info.st_ino, info.st_size, info.st_mtime_ns)
+            points, triangles = _unit_cylinder(segments, revision)
+            radius, height = dimensions
+            # Scale before constructing the solid so its precision and
+            # coplanar face groups reflect the requested dimensions.
+            return from_mesh(points * (radius, radius, height/2), triangles)
     args = list(dimensions)
     if shape != "box":
         args.append(segments)
